@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  LiteScope adaptive icon background: deep obsidian OLED studio glass with a subtle teal radial
-  phosphor vignette and faint oscilloscope graticule lines.
+  LiteScope adaptive icon background: restrained matte studio-slate surface.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
@@ -10,24 +9,17 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Deep obsidian surface with subtle center phosphor glow -->
     <path android:pathData="M0,0 H108 V108 H0 Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:type="radial"
-                android:centerX="54"
-                android:centerY="54"
-                android:gradientRadius="64">
-                <item android:offset="0.0" android:color="#FF112630" />
-                <item android:offset="0.52" android:color="#FF091219" />
-                <item android:offset="1.0" android:color="#FF040609" />
+                android:type="linear"
+                android:startX="18"
+                android:startY="12"
+                android:endX="90"
+                android:endY="96">
+                <item android:offset="0.0" android:color="#FF161D25" />
+                <item android:offset="1.0" android:color="#FF0A0D12" />
             </gradient>
         </aapt:attr>
     </path>
-
-    <!-- Subtle instrument graticule grid inside the safe zone -->
-    <path
-        android:strokeColor="#1F35D6C4"
-        android:strokeWidth="0.7"
-        android:pathData="M18,54 H90 M54,18 V90 M18,36 H90 M18,72 H90 M36,18 V90 M72,18 V90" />
 </vector>

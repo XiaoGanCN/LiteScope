@@ -1,85 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  LiteScope foreground emblem (108dp canvas, artwork centered inside the 66dp safe circle):
-  A precision circular scope reticle framing a glowing damped waveform trace with an amber
-  measurement cursor pinned at its resonant peak.
+  LiteScope foreground emblem (108dp canvas, artwork centred inside the 66dp safe circle):
+  Minimal, studio-grade oscilloscope mark — a calibrated baseline, one clean precision trace,
+  and a single restrained peak cursor.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Subtle outer scope ring -->
+    <!-- Subtle calibrated zero-axis with precision graticule ticks -->
     <path
-        android:strokeColor="#4D35D6C4"
-        android:strokeWidth="1.6"
-        android:pathData="M54,25 A29,29 0 1,1 53.99,25 Z" />
-
-    <!-- Cardinal reticle ticks (N, S, E, W) -->
-    <path
-        android:strokeColor="#8035D6C4"
-        android:strokeWidth="1.6"
+        android:strokeColor="#FF273340"
+        android:strokeWidth="1.2"
         android:strokeLineCap="round"
-        android:pathData="M54,22.5 V26.8 M54,81.2 V85.5 M22.5,54 H26.8 M81.2,54 H85.5" />
+        android:pathData="M24,54 H84 M34,52 V56 M44,52 V56 M54,51.5 V56.5 M64,52 V56 M74,52 V56" />
 
-    <!-- Subtle area fill under the main waveform lobes -->
+    <!-- Subtle measurement caliper line from baseline to peak -->
     <path
-        android:pathData="M27,54 L34,54 C37.8,54 40.8,34 45,34 C49.2,34 52.8,73 57.6,73 C62,73 65,45 69,45 C72.4,45 74.4,54 77.5,54 L81,54 L81,54 L27,54 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="linear"
-                android:startX="54"
-                android:startY="33"
-                android:endX="54"
-                android:endY="74">
-                <item android:offset="0.0" android:color="#4035D6C4" />
-                <item android:offset="0.55" android:color="#1635D6C4" />
-                <item android:offset="1.0" android:color="#2E35D6C4" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Measurement cursor vertical hairline through the resonant peak -->
-    <path
-        android:strokeColor="#99FFB020"
-        android:strokeWidth="1.35"
+        android:strokeColor="#66E6EDF3"
+        android:strokeWidth="1.2"
         android:strokeLineCap="round"
-        android:pathData="M45,29 V78" />
+        android:pathData="M46,35 V54" />
 
-    <!-- Soft phosphor outer glow behind the waveform trace -->
-    <path
-        android:strokeColor="#3835D6C4"
-        android:strokeWidth="9.5"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M27,54 L34,54 C37.8,54 40.8,34 45,34 C49.2,34 52.8,73 57.6,73 C62,73 65,45 69,45 C72.4,45 74.4,54 77.5,54 L81,54" />
-
-    <!-- Primary teal waveform trace -->
+    <!-- Clean, pure precision waveform trace -->
     <path
         android:strokeColor="#FF35D6C4"
-        android:strokeWidth="4.3"
+        android:strokeWidth="4.2"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M27,54 L34,54 C37.8,54 40.8,34 45,34 C49.2,34 52.8,73 57.6,73 C62,73 65,45 69,45 C72.4,45 74.4,54 77.5,54 L81,54" />
+        android:pathData="M26,54 L34,54 C38.5,54 41.5,35 46,35 C50.5,35 54,73 59,73 C63.5,73 66.5,45.5 70.5,45.5 C74,45.5 76,54 79.5,54 L82,54" />
 
-    <!-- Luminous inner core highlight along the phosphor trace -->
+    <!-- Restrained precision cursor marker dot -->
     <path
-        android:strokeColor="#CCEEFFFD"
-        android:strokeWidth="1.5"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M27,54 L34,54 C37.8,54 40.8,34 45,34 C49.2,34 52.8,73 57.6,73 C62,73 65,45 69,45 C72.4,45 74.4,54 77.5,54 L81,54" />
-
-    <!-- Amber peak-hold cursor glow + crisp target dot -->
-    <path
-        android:fillColor="#4DFFBA33"
-        android:pathData="M45,27.8 A6.2,6.2 0 1,1 44.99,27.8 Z" />
-    <path
-        android:fillColor="#FFFFB020"
-        android:pathData="M45,30.6 A3.4,3.4 0 1,1 44.99,30.6 Z" />
-    <path
-        android:fillColor="#FFFFF4D6"
-        android:pathData="M45,32.7 A1.3,1.3 0 1,1 44.99,32.7 Z" />
+        android:fillColor="#FFF2F6FA"
+        android:pathData="M46,32.2 A2.8,2.8 0 1,1 45.99,32.2 Z" />
 </vector>
