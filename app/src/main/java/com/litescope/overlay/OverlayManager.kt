@@ -243,8 +243,17 @@ class OverlayManager(private val context: Context, private val hub: ScopeHub) : 
             onVisibilityChanged?.invoke()
             return
         }
-        // Cheap enough to always run, and it guarantees the link/lock icons are never stale.
-        applyPrefsToAll()
+        if (keys.any {
+                it.startsWith("lock_") ||
+                    it == "link_zoom" ||
+                    it == "overlay_opacity" ||
+                    it == "win_chrome" ||
+                    it == "accent_theme" ||
+                    it == "scope_bg"
+            }
+        ) {
+            applyPrefsToAll()
+        }
     }
 
     fun release() {

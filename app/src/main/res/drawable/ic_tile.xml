@@ -1,19 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Quick Settings tile icon matching the redesigned LiteScope emblem. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M3,9.6h3v4.8H3z" />
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:pathData="M12,2.5 A9.5,9.5 0 1,1 11.99,2.5 Z" />
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M8,4.8h3v14.4H8z" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M13,7.8h3v8.4h-3z" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M18,10.4h3v3.2h-3z" />
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M3.2,12 L6,12 C7.3,12 8.2,5.6 9.6,5.6 C11,5.6 12,18.4 13.6,18.4 C15,18.4 16,8.8 17.3,8.8 C18.3,8.8 18.8,12 20,12 L20.8,12" />
 </vector>

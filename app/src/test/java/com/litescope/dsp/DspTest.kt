@@ -60,6 +60,21 @@ class FftTest {
     }
 
     @Test
+    fun matchesNaiveDftForSmallSizes() {
+        for (n in intArrayOf(2, 4, 8, 16)) {
+            val fft = Fft(n)
+            val re = FloatArray(n) { i -> (sin(2 * PI * (i + 1) / n) + 0.3 * i).toFloat() }
+            val im = FloatArray(n) { i -> (cos(2 * PI * i / n) * 0.25).toFloat() }
+            val expected = naiveDft(re.copyOf(), im.copyOf())
+            fft.transform(re, im)
+            for (k in 0 until n) {
+                assertEquals("size $n re[$k]", expected.first[k], re[k], 1e-3f)
+                assertEquals("size $n im[$k]", expected.second[k], im[k], 1e-3f)
+            }
+        }
+    }
+
+    @Test
     fun onlyPowersOfTwoAreAccepted() {
         try {
             Fft(100)
@@ -118,6 +133,36 @@ class DecimatorTest {
         var peak = 0f
         for (i in 200 until written) peak = maxOf(peak, abs(out[i]))
         assertTrue("aliased 20 kHz should be suppressed, saw $peak", peak < 0.05f)
+    }
+
+    @Test
+    fun multiChunkProcessingMatchesSingleCall() {
+        val n = 1024
+        val input = FloatArray(n) { i ->
+            (sin(2.0 * PI * 300 * i / 48000.0) + 0.4 * sin(2.0 * PI * 14000 * i / 48000.0)).toFloat()
+        }
+        val single = FirDecimator(4)
+        val outSingle = FloatArray(n / 4 + 4)
+        val countSingle = single.process(input, n, outSingle)
+
+        val chunked = FirDecimator(4)
+        val outChunked = FloatArray(n / 4 + 4)
+        val tmp = FloatArray(64)
+        var pos = 0
+        var written = 0
+        val step = 73 // awkward non-multiple of factor to stress circular buffer wrap
+        while (pos < n) {
+            val len = minOf(step, n - pos)
+            val slice = input.copyOfRange(pos, pos + len)
+            val got = chunked.process(slice, len, tmp)
+            System.arraycopy(tmp, 0, outChunked, written, got)
+            written += got
+            pos += len
+        }
+        assertEquals(countSingle, written)
+        for (i in 0 until countSingle) {
+            assertEquals("sample $i", outSingle[i], outChunked[i], 1e-5f)
+        }
     }
 }
 

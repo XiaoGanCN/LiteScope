@@ -2,10 +2,6 @@ package com.litescope.audio
 
 import com.litescope.core.AudioBus
 import kotlin.math.PI
-import kotlin.math.exp
-import kotlin.math.ln
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -80,34 +76,45 @@ class SignalGenerator(private val bus: AudioBus) {
         var rate = bus.sampleRate.coerceAtLeast(8000)
         val buffer = FloatArray(chunk * 2)
         var sweepPos = 0.0
+        val twoPi = 2.0 * PI
+        var nextDeadlineNs = System.nanoTime()
         while (running) {
             rate = bus.sampleRate.coerceAtLeast(8000)
             val amp = amplitude.coerceIn(0f, 1f)
+            val currentSignal = signal
+            val routing = channelRouting
+            val m = mix.coerceIn(0f, 1f)
+            val invRate = 1.0 / rate
+            val sweepDurationSamples = rate * 8.0
             for (i in 0 until chunk) {
                 val l: Float
                 val r: Float
-                when (signal) {
+                when (currentSignal) {
                     Signal.SINE_1K -> {
-                        phaseL += 2.0 * PI * 1000.0 / rate
+                        phaseL += twoPi * 1000.0 * invRate
+                        if (phaseL >= twoPi) phaseL -= twoPi
                         l = (sin(phaseL) * amp).toFloat()
                         r = l
                     }
                     Signal.SINE_SWEEP -> {
                         // 20 Hz -> 20 kHz over 8 seconds, then wrap.
-                        val t = sweepPos / (rate * 8.0)
+                        val t = sweepPos / sweepDurationSamples
                         val f = 20.0 * Math.pow(1000.0, t)
-                        sweepPhase += 2.0 * PI * f / rate
+                        sweepPhase += twoPi * f * invRate
+                        if (sweepPhase >= twoPi) sweepPhase -= twoPi
                         l = (sin(sweepPhase) * amp).toFloat()
                         r = l
                         sweepPos += 1.0
-                        if (sweepPos >= rate * 8.0) {
+                        if (sweepPos >= sweepDurationSamples) {
                             sweepPos = 0.0
                             sweepPhase = 0.0
                         }
                     }
                     Signal.DUAL_TONE -> {
-                        phaseL += 2.0 * PI * 440.0 / rate
-                        phaseR += 2.0 * PI * 660.0 / rate
+                        phaseL += twoPi * 440.0 * invRate
+                        if (phaseL >= twoPi) phaseL -= twoPi
+                        phaseR += twoPi * 660.0 * invRate
+                        if (phaseR >= twoPi) phaseR -= twoPi
                         l = (sin(phaseL) * amp).toFloat()
                         r = (sin(phaseR) * amp).toFloat()
                     }
@@ -131,27 +138,26 @@ class SignalGenerator(private val bus: AudioBus) {
                         r = ((random.nextFloat() * 2f - 1f) * amp).coerceIn(-1f, 1f)
                     }
                 }
-                val m = mix.coerceIn(0f, 1f)
-                val left = when (channelRouting) {
-                    0 -> l * m
-                    1 -> 0f
-                    else -> l * m
-                }
-                val right = when (channelRouting) {
-                    0 -> 0f
-                    1 -> r * m
-                    else -> r * m
-                }
+                val left = if (routing == 1) 0f else l * m
+                val right = if (routing == 0) 0f else r * m
                 buffer[i * 2] = left
                 buffer[i * 2 + 1] = right
             }
             bus.write(buffer, chunk, 2)
-            try {
-                // Keep roughly one chunk of latency.
-                Thread.sleep((chunk * 1000L / rate).coerceAtLeast(1L))
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-                break
+            // Drift-free deadline pacing so the generator matches the real sample rate.
+            nextDeadlineNs += chunk * 1_000_000_000L / rate
+            val nowNs = System.nanoTime()
+            val sleepNs = nextDeadlineNs - nowNs
+            if (sleepNs > 1_000_000L) {
+                try {
+                    Thread.sleep(sleepNs / 1_000_000L, (sleepNs % 1_000_000L).toInt())
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+            } else if (sleepNs < -100_000_000L) {
+                // Re-anchor if the thread was suspended for a long time.
+                nextDeadlineNs = nowNs
             }
         }
     }
@@ -159,8 +165,5 @@ class SignalGenerator(private val bus: AudioBus) {
     companion object {
         /** Peak frequency of the sweep at normalised position [t] (0..1) — used by the UI hint. */
         fun sweepFrequency(t: Float): Float = (20.0 * Math.pow(1000.0, t.toDouble().coerceIn(0.0, 1.0))).toFloat()
-
-        @Suppress("unused")
-        private fun unusedMathHelpers(a: Float): Float = max(min(ln(a.toDouble()).toFloat(), 1f), exp(1f))
     }
 }

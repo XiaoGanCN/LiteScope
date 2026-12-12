@@ -127,7 +127,6 @@ object NotificationFactory {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentTitle(context.getString(R.string.app_name))
             .setContentText(statusText)
-            .setContentIntent(settingsIntent(context))
             .setCustomContentView(compact)
             .setCustomBigContentView(views)
 
@@ -209,18 +208,20 @@ object NotificationFactory {
         for (tool in Tool.notificationOrder) {
             val id = chipId(tool)
             if (id == 0) continue
+            val bg = bgId(tool)
             val on = visible(tool)
+            val intent = toolIntent(context, tool)
             views.setInt(
-                bgId(tool),
+                bg,
                 "setColorFilter",
                 if (on) colors.enabledCircle else colors.disabledCircle
             )
             views.setInt(id, "setColorFilter", if (on) onColor else offColor)
             views.setContentDescription(id, "${tool.title}: ${if (on) "on" else "off"}")
-            views.setOnClickPendingIntent(id, toolIntent(context, tool))
+            // Bind the full circle as well as the glyph so slightly off-centre taps still toggle.
+            views.setOnClickPendingIntent(bg, intent)
+            views.setOnClickPendingIntent(id, intent)
         }
-
-        if (compactLayout) return views
 
         views.setImageViewResource(
             R.id.action_record,
@@ -257,20 +258,15 @@ object NotificationFactory {
             views.setChronometer(R.id.notif_rec_time, android.os.SystemClock.elapsedRealtime(), null, false)
             views.setTextViewText(R.id.notif_rec_time, idleLabel(context, status))
         }
-        views.setTextColor(
-            R.id.notif_rec_time,
-            if (recording) palette.accent else palette.alpha(palette.dim, 0.8f)
-        )
 
         // Transport icons are bare glyphs, as in the mock.
         views.setInt(R.id.action_layout, "setColorFilter", colors.transport)
         views.setInt(R.id.action_settings, "setColorFilter", colors.transport)
         views.setInt(R.id.action_stop, "setColorFilter", colors.transport)
-        views.setTextColor(R.id.notif_rec_time, colors.timer)
-        views.setOnClickPendingIntent(
-            R.id.action_record,
-            serviceIntent(context, ScopeService.ACTION_TOGGLE_RECORD, 300)
-        )
+        views.setTextColor(R.id.notif_rec_time, if (recording) colors.timer else colors.status)
+        val recordPending = serviceIntent(context, ScopeService.ACTION_TOGGLE_RECORD, 300)
+        views.setOnClickPendingIntent(R.id.action_record_bg, recordPending)
+        views.setOnClickPendingIntent(R.id.action_record, recordPending)
         views.setOnClickPendingIntent(
             R.id.action_layout,
             serviceIntent(context, ScopeService.ACTION_RESET_LAYOUT, 301)
@@ -282,10 +278,6 @@ object NotificationFactory {
         )
         return views
     }
-
-    /** Slightly translucent panel fill so the glow behind the text reads on any background. */
-    private fun panelColor(palette: com.litescope.view.Palette): Int =
-        palette.alpha(palette.bg, 0.94f)
 
     /**
      * Base instant handed to the notification's Chronometer: the platform then keeps the elapsed

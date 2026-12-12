@@ -14,7 +14,9 @@ import kotlin.math.sin
 class FirDecimator(val factor: Int, taps: Int = 63) {
 
     private val h: FloatArray
+    // Doubled circular buffer lets the convolution scan contiguously with zero wrap checks.
     private val delay: FloatArray
+    private val halfTaps: Int
     private var pos = 0
     private var counter = 0
 
@@ -22,8 +24,9 @@ class FirDecimator(val factor: Int, taps: Int = 63) {
         require(factor >= 1) { "decimation factor must be >= 1" }
         val n = if (taps % 2 == 0) taps + 1 else taps
         h = FloatArray(n)
-        delay = FloatArray(n)
+        delay = FloatArray(n * 2)
         val m = (n - 1) / 2
+        halfTaps = m
         // Cutoff just below the decimated Nyquist frequency (normalised: 1.0 == sample rate).
         val fc = 0.46f / factor
         var sum = 0f
@@ -44,7 +47,7 @@ class FirDecimator(val factor: Int, taps: Int = 63) {
     val tapCount: Int get() = h.size
 
     /** Group delay introduced by the filter, in input samples. */
-    val groupDelay: Int get() = (h.size - 1) / 2
+    val groupDelay: Int get() = halfTaps
 
     /** Clears filter state (used when the capture format changes). */
     fun reset() {
@@ -59,29 +62,40 @@ class FirDecimator(val factor: Int, taps: Int = 63) {
      */
     fun process(input: FloatArray, inputLen: Int, out: FloatArray): Int {
         var written = 0
-        val n = h.size
-        val cap = delay.size
+        val coeff = h
+        val d = delay
+        val n = coeff.size
+        val m = halfTaps
+        val f = factor
+        val outCap = out.size
+        var p = pos
+        var cnt = counter
         for (i in 0 until inputLen) {
-            delay[pos] = input[i]
-            pos++
-            if (pos >= cap) pos = 0
-            counter++
-            if (counter >= factor) {
-                counter = 0
-                var acc = 0f
-                var idx = pos - 1
-                if (idx < 0) idx += cap
-                for (k in 0 until n) {
-                    acc += h[k] * delay[idx]
-                    idx--
-                    if (idx < 0) idx += cap
+            val sample = input[i]
+            d[p] = sample
+            d[p + n] = sample
+            p++
+            if (p == n) p = 0
+            cnt++
+            if (cnt >= f) {
+                cnt = 0
+                val tail = p
+                val head = p + n - 1
+                // Exploit linear-phase symmetry h[k] == h[n - 1 - k] to halve multiplications.
+                var acc = coeff[m] * d[tail + m]
+                var k = 0
+                while (k < m) {
+                    acc += coeff[k] * (d[head - k] + d[tail + k])
+                    k++
                 }
-                if (written < out.size) {
+                if (written < outCap) {
                     out[written] = acc
                     written++
                 }
             }
         }
+        pos = p
+        counter = cnt
         return written
     }
 }

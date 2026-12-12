@@ -105,8 +105,8 @@ class ScopeViewRenderTest {
         val hub = hub()
         fillBus(hub)
         val frame = syntheticSpectrumFrame(hub)
-        repeat(64) { hub.waterfall.push(frame.db, frame.bins, -100f, 0f) }
         hub.publishSpectrum(frame)
+        repeat(64) { hub.waterfall.push(frame.db, frame.bins, -100f, 0f) }
         val view = WaterfallView(ApplicationProvider.getApplicationContext())
         val ink = inkCount(render(view))
         assertNull(view.lastRenderError)
@@ -185,5 +185,123 @@ class ScopeViewRenderTest {
         assertTrue(magma.first() != magma.last())
         assertTrue(ice.first() != ice.last())
         assertTrue(magma.last() != ice.last())
+    }
+
+    @Test
+    fun allBackdropsAndHorizontalMeterRenderCleanly() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val hub = hub()
+        val prefs = Prefs.get(context)
+        fillBus(hub)
+        hub.publishSpectrum(syntheticSpectrumFrame(hub))
+        hub.publishLevels(
+            LevelFrame(0.8f, 0.25f, 0.5f, 0.15f, 0.85f, 0.3f, 0.7f, 0.35f, 0.1f, 1.0f, 0.6f, 0L, 2L)
+        )
+        for (backdrop in 0..3) {
+            prefs.scopeBackdrop = backdrop
+            val view = SpectrumView(context)
+            val ink = inkCount(render(view))
+            assertNull("backdrop $backdrop failed", view.lastRenderError)
+            assertTrue("backdrop $backdrop drew nothing", ink > 500)
+        }
+        prefs.scopeBackdrop = 0
+
+        // Horizontal meter layout (both Under bars and On bars) + vertical + dBFS formatting.
+        val meter = MeterView(context)
+        org.junit.Assert.assertEquals("-6.0", meter.dbText(-6.02f))
+        org.junit.Assert.assertEquals("-∞", meter.dbText(-120f))
+        for (mode in intArrayOf(MeterView.LABEL_UNDER, MeterView.LABEL_ON_BAR)) {
+            prefs.meterLabelPosition = mode
+            // Landscape aspect (720 x 140)
+            meter.measure(
+                View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(140, View.MeasureSpec.EXACTLY)
+            )
+            meter.layout(0, 0, 720, 140)
+            val bmp = Bitmap.createBitmap(720, 140, Bitmap.Config.ARGB_8888)
+            meter.draw(Canvas(bmp))
+            assertNull("landscape meter mode $mode failed", meter.lastRenderError)
+            assertTrue("landscape meter mode $mode drew nothing", inkCount(bmp) > 150)
+
+            // Portrait aspect (160 x 320)
+            meter.measure(
+                View.MeasureSpec.makeMeasureSpec(160, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY)
+            )
+            meter.layout(0, 0, 160, 320)
+            val bmpV = Bitmap.createBitmap(160, 320, Bitmap.Config.ARGB_8888)
+            meter.draw(Canvas(bmpV))
+            assertNull("portrait meter mode $mode failed", meter.lastRenderError)
+            assertTrue("portrait meter mode $mode drew nothing", inkCount(bmpV) > 150)
+        }
+        prefs.meterLabelPosition = MeterView.LABEL_UNDER
+
+        // Reworked frequency scale marks across linear, blended, log and zoomed spans.
+        for (blend in floatArrayOf(0f, 0.5f, 1f)) {
+            prefs.freqScaleBlend = blend
+            val spec = SpectrumView(context)
+            assertTrue("spectrum blend=$blend drew nothing", inkCount(render(spec)) > 400)
+            assertNull(spec.lastRenderError)
+        }
+        hub.freqAxis.setRange(1000f, 1050f)
+        val zoomedSpec = SpectrumView(context)
+        assertTrue("zoomed spectrum drew nothing", inkCount(render(zoomedSpec)) > 400)
+        assertNull(zoomedSpec.lastRenderError)
+        // Step-aware tick formatting must preserve decimals when zoomed in close.
+        org.junit.Assert.assertEquals("1.00k", zoomedSpec.formatTickHz(1000f, 10f))
+        org.junit.Assert.assertEquals("1.01k", zoomedSpec.formatTickHz(1010f, 10f))
+        org.junit.Assert.assertEquals("1.02k", zoomedSpec.formatTickHz(1020f, 10f))
+        org.junit.Assert.assertEquals("1.025k", zoomedSpec.formatTickHz(1025f, 25f))
+        org.junit.Assert.assertEquals("10.1k", zoomedSpec.formatTickHz(10100f, 100f))
+        org.junit.Assert.assertEquals("1k", zoomedSpec.formatTickHz(1000f, 1000f))
+        org.junit.Assert.assertEquals("10k", zoomedSpec.formatTickHz(10000f, 10000f))
+        org.junit.Assert.assertEquals("440.5", zoomedSpec.formatTickHz(440.5f, 0.5f))
+        hub.freqAxis.reset()
+        prefs.freqScaleBlend = 1f
+    }
+
+    @Test
+    fun levelMeterTracksPerChannelClipTimestamps() {
+        val meter = com.litescope.audio.LevelMeter()
+        val buf = FloatArray(128 * 2)
+        // Clip left channel only; right channel stays quiet.
+        for (i in 0 until 128) {
+            buf[i * 2] = 1.0f
+            buf[i * 2 + 1] = 0.2f
+        }
+        val frame = meter.process(buf, 128, 1500)
+        assertTrue("left channel should have clipped", frame.clippedAtL > 0L)
+        org.junit.Assert.assertEquals("right channel must not latch clip", 0L, frame.clippedAtR)
+    }
+
+    @Test
+    fun launcherAndStatusIconsRenderCleanly() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val ids = intArrayOf(
+            com.litescope.R.mipmap.ic_launcher,
+            com.litescope.R.drawable.ic_launcher_background,
+            com.litescope.R.drawable.ic_launcher_foreground,
+            com.litescope.R.drawable.ic_launcher_monochrome,
+            com.litescope.R.drawable.ic_stat_scope,
+            com.litescope.R.drawable.ic_tile
+        )
+        for (resId in ids) {
+            val drawable = androidx.core.content.ContextCompat.getDrawable(context, resId)
+            org.junit.Assert.assertNotNull("failed to load drawable $resId", drawable)
+            val bmp = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
+            drawable!!.setBounds(0, 0, 192, 192)
+            drawable.draw(Canvas(bmp))
+            assertTrue("icon $resId drew nothing", inkCount(bmp) > 20)
+        }
+    }
+
+    @Test
+    fun cursorStoreClearResetsActiveCursor() {
+        val store = com.litescope.core.CursorStore()
+        val c = store.add(1000f)
+        org.junit.Assert.assertSame(c, store.active)
+        store.clear()
+        assertNull(store.active)
+        assertTrue(store.isEmpty)
     }
 }

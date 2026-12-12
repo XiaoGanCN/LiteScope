@@ -8,6 +8,9 @@ package com.litescope.dsp
  * @param binHz frequency width of one bin
  * @param peakHz interpolated frequency of the strongest bin above the noise floor
  * @param peakDb level of that bin in dBFS
+ * @param timeSeconds absolute capture-sample time at the FFT window's exclusive end, or NaN
+ * @param waterfallDb raw, unaveraged and untilted dBFS bins for waterfall history
+ * @param hopSeconds nominal interval between consecutive FFT windows, or NaN
  */
 class SpectrumFrame(
     val db: FloatArray,
@@ -16,7 +19,10 @@ class SpectrumFrame(
     val binHz: Float,
     val peakHz: Float,
     val peakDb: Float,
-    val seq: Long
+    val seq: Long,
+    val timeSeconds: Double = Double.NaN,
+    val waterfallDb: FloatArray = db,
+    val hopSeconds: Double = Double.NaN
 )
 
 /**
@@ -45,5 +51,7 @@ class LevelFrame(
     /** RMS of the literal L + R sum. */
     val sumRms: Float,
     val clippedAt: Long,
-    val seq: Long
+    val seq: Long,
+    val clippedAtL: Long = clippedAt,
+    val clippedAtR: Long = clippedAt
 )

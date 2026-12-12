@@ -164,7 +164,9 @@ class AudioCaptureEngine(
                     AudioRecord.ERROR
                 }
                 if (minBuf <= 0) continue
-                val bufferBytes = max(minBuf * 2, rate * 2 * 2 / 5)
+                val bytesPerFrame = 2 * if (enc == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
+                val rawBuf = max(minBuf * 2, (rate / 5) * bytesPerFrame)
+                val bufferBytes = ((rawBuf + bytesPerFrame - 1) / bytesPerFrame) * bytesPerFrame
                 val format = AudioFormat.Builder()
                     .setEncoding(enc)
                     .setSampleRate(rate)
@@ -215,7 +217,8 @@ class AudioCaptureEngine(
     private fun readLoop(built: Built) {
         val rec = built.record
         val ch = built.channels.coerceAtLeast(1)
-        val chunkFrames = 2048
+        // ~10 ms chunks keep scope latency low and allow smooth 60 fps rendering without stutter.
+        val chunkFrames = (((built.sampleRate / 100) + 63) / 64 * 64).coerceIn(256, 2048)
         val chunkSamples = chunkFrames * ch
         var reason = "capture loop ended"
         try {

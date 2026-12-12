@@ -46,11 +46,145 @@ class Prefs private constructor(context: Context) {
         for (l in snapshot) l.onPrefsChanged(set)
     }
 
+    @Volatile private var cacheCaptureRate = RATE_AUTO
+    @Volatile private var cacheAnalysisDiv = 1
+    @Volatile private var cacheSpectrumChannel = 0
+    @Volatile private var cacheTestSignal = false
+    @Volatile private var cacheTestSignalType = 0
+    @Volatile private var cacheTestSignalLevel = 0.5f
+    @Volatile private var cacheFftSize = 2048
+    @Volatile private var cacheWindow = "HANN"
+    @Volatile private var cacheFftOverlap = 1
+    @Volatile private var cacheAvg = 0.55f
+    @Volatile private var cacheTilt = false
+    @Volatile private var cacheTiltDbOct = 3f
+    @Volatile private var cacheDbFloor = -100
+    @Volatile private var cacheDbTop = 0
+    @Volatile private var cachePeakHold = true
+    @Volatile private var cachePeakDecay = 14f
+    @Volatile private var cacheFreqBlend = 1f
+    @Volatile private var cacheCursorNote = true
+    @Volatile private var cacheTuning = 440
+    @Volatile private var cacheShowReadout = true
+    @Volatile private var cacheWfHistory = 12f
+    @Volatile private var cacheWfColormap = 0
+    @Volatile private var cacheWfNewestTop = true
+    @Volatile private var cacheWfFps = 24
+    @Volatile private var cacheWfFreeze = false
+    @Volatile private var cacheWaveMode = 0
+    @Volatile private var cacheWaveMsDiv = 5f
+    @Volatile private var cacheWaveGainL = 0f
+    @Volatile private var cacheWaveGainR = 0f
+    @Volatile private var cacheWaveLinkGain = true
+    @Volatile private var cacheWaveTrigMode = 0
+    @Volatile private var cacheWaveTrigLevel = 0f
+    @Volatile private var cacheWaveTrigEdge = 0
+    @Volatile private var cacheWaveTrigSource = 0
+    @Volatile private var cacheWaveSource = 0
+    @Volatile private var cacheWaveAc = true
+    @Volatile private var cacheWaveMeasure = true
+    @Volatile private var cacheWaveDots = false
+    @Volatile private var cacheVecMode = 0
+    @Volatile private var cacheVecPersist = 0.72f
+    @Volatile private var cacheVecGain = 1f
+    @Volatile private var cacheVecAxes = true
+    @Volatile private var cacheVecTraceMs = 20
+    @Volatile private var cacheMeterHoldMs = 1500
+    @Volatile private var cacheMeterCorr = true
+    @Volatile private var cacheMeterNumeric = true
+    @Volatile private var cacheOverlayOpacity = 100
+    @Volatile private var cacheWinChrome = true
+    @Volatile private var cacheWinSnap = true
+    @Volatile private var cacheWinSnapDp = 16
+    @Volatile private var cacheWinMatchSize = true
+    @Volatile private var cacheLinkZoom = true
+    @Volatile private var cacheFps = 30
+    @Volatile private var cacheKeepScreenOn = false
+    @Volatile private var cachePreview = true
+    @Volatile private var cacheAccent = 0
+    @Volatile private var cacheScopeBg = 0
+    @Volatile private var cacheBackdrop = 0
+    @Volatile private var cacheGlow = true
+    @Volatile private var cacheMeterLayout = 0
+    @Volatile private var cacheMeterLabels = 0
+    @Volatile private var cacheMeterSlim = true
+    @Volatile private var cacheMeterScale = true
+
+    init {
+        reloadCache()
+    }
+
+    private fun reloadCache() {
+        cacheCaptureRate = sp.getInt(KEY_CAPTURE_RATE, RATE_AUTO)
+        cacheAnalysisDiv = sp.getInt(KEY_ANALYSIS_DIV, 1).coerceAtLeast(1)
+        cacheSpectrumChannel = sp.getInt(KEY_SPECTRUM_CHANNEL, 0)
+        cacheTestSignal = sp.getBoolean(KEY_TEST_SIGNAL, false)
+        cacheTestSignalType = sp.getInt(KEY_TEST_SIGNAL_TYPE, 0)
+        cacheTestSignalLevel = sp.getFloat(KEY_TEST_SIGNAL_LEVEL, 0.5f).coerceIn(0f, 1f)
+        cacheFftSize = sp.getInt(KEY_FFT_SIZE, 2048).coerceIn(256, 8192)
+        cacheWindow = sp.getString(KEY_WINDOW, "HANN") ?: "HANN"
+        cacheFftOverlap = sp.getInt(KEY_FFT_OVERLAP, 1).coerceIn(0, 2)
+        cacheAvg = sp.getFloat(KEY_AVG, 0.55f).coerceIn(0f, 0.95f)
+        cacheTilt = sp.getBoolean(KEY_TILT, false)
+        cacheTiltDbOct = sp.getFloat(KEY_TILT_DB_OCT, 3f)
+        cacheDbFloor = sp.getInt(KEY_DB_FLOOR, -100).coerceIn(-140, -20)
+        cacheDbTop = sp.getInt(KEY_DB_TOP, 0).coerceIn(-60, 20)
+        cachePeakHold = sp.getBoolean(KEY_PEAK_HOLD, true)
+        cachePeakDecay = sp.getFloat(KEY_PEAK_DECAY, 14f)
+        cacheFreqBlend = sp.getFloat(KEY_FREQ_BLEND, 1f).coerceIn(0f, 1f)
+        cacheCursorNote = sp.getBoolean(KEY_CURSOR_NOTE, true)
+        cacheTuning = sp.getInt(KEY_TUNING, 440).coerceIn(400, 480)
+        cacheShowReadout = sp.getBoolean(KEY_SHOW_READOUT, true)
+        cacheWfHistory = sp.getFloat(KEY_WF_HISTORY, 12f).coerceIn(1f, 300f)
+        cacheWfColormap = sp.getInt(KEY_WF_COLORMAP, 0)
+        cacheWfNewestTop = sp.getBoolean(KEY_WF_NEWEST_TOP, true)
+        cacheWfFps = sp.getInt(KEY_WF_FPS, 24).coerceIn(5, 60)
+        cacheWfFreeze = sp.getBoolean(KEY_WF_FREEZE, false)
+        cacheWaveMode = sp.getInt(KEY_WAVE_MODE, 0)
+        cacheWaveMsDiv = sp.getFloat(KEY_WAVE_MS_DIV, 5f).coerceIn(0.02f, 200f)
+        cacheWaveGainL = sp.getFloat(KEY_WAVE_GAIN_L, 0f).coerceIn(-40f, 60f)
+        cacheWaveGainR = sp.getFloat(KEY_WAVE_GAIN_R, 0f).coerceIn(-40f, 60f)
+        cacheWaveLinkGain = sp.getBoolean(KEY_WAVE_LINK_GAIN, true)
+        cacheWaveTrigMode = sp.getInt(KEY_WAVE_TRIG_MODE, 0)
+        cacheWaveTrigLevel = sp.getFloat(KEY_WAVE_TRIG_LEVEL, 0f).coerceIn(-1f, 1f)
+        cacheWaveTrigEdge = sp.getInt(KEY_WAVE_TRIG_EDGE, 0)
+        cacheWaveTrigSource = sp.getInt(KEY_WAVE_TRIG_SOURCE, 0)
+        cacheWaveSource = sp.getInt(KEY_WAVE_SOURCE, 0)
+        cacheWaveAc = sp.getBoolean(KEY_WAVE_AC, true)
+        cacheWaveMeasure = sp.getBoolean(KEY_WAVE_MEASURE, true)
+        cacheWaveDots = sp.getBoolean(KEY_WAVE_DOTS, false)
+        cacheVecMode = sp.getInt(KEY_VEC_MODE, 0)
+        cacheVecPersist = sp.getFloat(KEY_VEC_PERSIST, 0.72f).coerceIn(0f, 0.97f)
+        cacheVecGain = sp.getFloat(KEY_VEC_GAIN, 1f).coerceIn(0.05f, 8f)
+        cacheVecAxes = sp.getBoolean(KEY_VEC_AXES, true)
+        cacheVecTraceMs = sp.getInt(KEY_VEC_TRACE_MS, 20).coerceIn(2, 200)
+        cacheMeterHoldMs = sp.getInt(KEY_METER_HOLD_MS, 1500).coerceIn(0, 10000)
+        cacheMeterCorr = sp.getBoolean(KEY_METER_CORR, true)
+        cacheMeterNumeric = sp.getBoolean(KEY_METER_NUMERIC, true)
+        cacheOverlayOpacity = sp.getInt(KEY_OVERLAY_OPACITY, 100).coerceIn(20, 100)
+        cacheWinChrome = sp.getBoolean(KEY_WIN_CHROME, true)
+        cacheWinSnap = sp.getBoolean(KEY_WIN_SNAP, true)
+        cacheWinSnapDp = sp.getInt(KEY_WIN_SNAP_DP, 16).coerceIn(0, 48)
+        cacheWinMatchSize = sp.getBoolean(KEY_WIN_MATCH_SIZE, true)
+        cacheLinkZoom = sp.getBoolean(KEY_LINK_ZOOM, true)
+        cacheFps = sp.getInt(KEY_FPS, 30).coerceIn(5, 60)
+        cacheKeepScreenOn = sp.getBoolean(KEY_KEEP_SCREEN_ON, false)
+        cachePreview = sp.getBoolean(KEY_PREVIEW, true)
+        cacheAccent = sp.getInt(KEY_ACCENT, 0).coerceIn(0, THEME_INDEX_LIMIT)
+        cacheScopeBg = sp.getInt(KEY_SCOPE_BG, 0).coerceIn(0, THEME_INDEX_LIMIT)
+        cacheBackdrop = sp.getInt(KEY_BACKDROP, 0).coerceIn(0, 3)
+        cacheGlow = sp.getBoolean(KEY_GLOW, true)
+        cacheMeterLayout = sp.getInt(KEY_METER_LAYOUT, 0).coerceIn(0, 2)
+        cacheMeterLabels = sp.getInt(KEY_METER_LABELS, 0).coerceIn(0, 1)
+        cacheMeterSlim = sp.getBoolean(KEY_METER_SLIM, true)
+        cacheMeterScale = sp.getBoolean(KEY_METER_SCALE, true)
+    }
+
     // ---------------------------------------------------------------- primitives
 
     fun int(key: String, def: Int): Int = sp.getInt(key, def)
     fun setInt(key: String, value: Int) {
-        if (sp.getInt(key, Int.MIN_VALUE) != value) {
+        if (!sp.contains(key) || sp.getInt(key, 0) != value) {
             sp.edit().putInt(key, value).apply()
             changed(key)
         }
@@ -58,7 +192,7 @@ class Prefs private constructor(context: Context) {
 
     fun long(key: String, def: Long): Long = sp.getLong(key, def)
     fun setLong(key: String, value: Long) {
-        if (sp.getLong(key, Long.MIN_VALUE) != value) {
+        if (!sp.contains(key) || sp.getLong(key, 0L) != value) {
             sp.edit().putLong(key, value).apply()
             changed(key)
         }
@@ -66,7 +200,7 @@ class Prefs private constructor(context: Context) {
 
     fun float(key: String, def: Float): Float = sp.getFloat(key, def)
     fun setFloat(key: String, value: Float) {
-        if (sp.getFloat(key, Float.MIN_VALUE) != value) {
+        if (!sp.contains(key) || sp.getFloat(key, 0f) != value) {
             sp.edit().putFloat(key, value).apply()
             changed(key)
         }
@@ -74,7 +208,7 @@ class Prefs private constructor(context: Context) {
 
     fun bool(key: String, def: Boolean): Boolean = sp.getBoolean(key, def)
     fun setBool(key: String, value: Boolean) {
-        if (sp.getBoolean(key, !value) != value) {
+        if (!sp.contains(key) || sp.getBoolean(key, !value) != value) {
             sp.edit().putBoolean(key, value).apply()
             changed(key)
         }
@@ -90,6 +224,7 @@ class Prefs private constructor(context: Context) {
 
     fun clearAll() {
         sp.edit().clear().apply()
+        reloadCache()
         changed(*KEYS.toTypedArray())
     }
 
@@ -97,304 +232,304 @@ class Prefs private constructor(context: Context) {
 
     /** Requested capture rate; [RATE_AUTO] asks the platform for the device's native rate. */
     var captureRate: Int
-        get() = int(KEY_CAPTURE_RATE, RATE_AUTO)
-        set(v) = setInt(KEY_CAPTURE_RATE, v)
+        get() = cacheCaptureRate
+        set(v) { cacheCaptureRate = v; setInt(KEY_CAPTURE_RATE, v) }
 
     /** Integer decimation factor applied before the FFT ("analysis sample rate" selection). */
     var analysisDivisor: Int
-        get() = int(KEY_ANALYSIS_DIV, 1).coerceAtLeast(1)
-        set(v) = setInt(KEY_ANALYSIS_DIV, v.coerceAtLeast(1))
+        get() = cacheAnalysisDiv
+        set(v) { val c = v.coerceAtLeast(1); cacheAnalysisDiv = c; setInt(KEY_ANALYSIS_DIV, c) }
 
     /** Spectrum input channel: 0 = L+R sum, 1 = L, 2 = R. */
     var spectrumChannel: Int
-        get() = int(KEY_SPECTRUM_CHANNEL, 0)
-        set(v) = setInt(KEY_SPECTRUM_CHANNEL, v)
+        get() = cacheSpectrumChannel
+        set(v) { cacheSpectrumChannel = v; setInt(KEY_SPECTRUM_CHANNEL, v) }
 
     fun analysisRate(captureRate: Int): Int = (captureRate / analysisDivisor).coerceAtLeast(1000)
 
     /** Built-in signal generator: inspects the analyser without any app playing audio. */
     var testSignal: Boolean
-        get() = bool(KEY_TEST_SIGNAL, false)
-        set(v) = setBool(KEY_TEST_SIGNAL, v)
+        get() = cacheTestSignal
+        set(v) { cacheTestSignal = v; setBool(KEY_TEST_SIGNAL, v) }
 
     /** Index into `SignalGenerator.Signal`. */
     var testSignalType: Int
-        get() = int(KEY_TEST_SIGNAL_TYPE, 0)
-        set(v) = setInt(KEY_TEST_SIGNAL_TYPE, v)
+        get() = cacheTestSignalType
+        set(v) { cacheTestSignalType = v; setInt(KEY_TEST_SIGNAL_TYPE, v) }
 
     var testSignalLevel: Float
-        get() = float(KEY_TEST_SIGNAL_LEVEL, 0.5f).coerceIn(0f, 1f)
-        set(v) = setFloat(KEY_TEST_SIGNAL_LEVEL, v)
+        get() = cacheTestSignalLevel
+        set(v) { cacheTestSignalLevel = v.coerceIn(0f, 1f); setFloat(KEY_TEST_SIGNAL_LEVEL, v) }
 
     // ---------------------------------------------------------------- spectrum
 
     var fftSize: Int
-        get() = int(KEY_FFT_SIZE, 2048).coerceIn(256, 8192)
-        set(v) = setInt(KEY_FFT_SIZE, v.coerceIn(256, 8192))
+        get() = cacheFftSize
+        set(v) { val c = v.coerceIn(256, 8192); cacheFftSize = c; setInt(KEY_FFT_SIZE, c) }
 
     var windowType: String
-        get() = string(KEY_WINDOW, "HANN") ?: "HANN"
-        set(v) = setString(KEY_WINDOW, v)
+        get() = cacheWindow
+        set(v) { cacheWindow = v; setString(KEY_WINDOW, v) }
 
     /** 0 = no overlap, 1 = 50 %, 2 = 75 %. */
     var fftOverlap: Int
-        get() = int(KEY_FFT_OVERLAP, 1).coerceIn(0, 2)
-        set(v) = setInt(KEY_FFT_OVERLAP, v)
+        get() = cacheFftOverlap
+        set(v) { cacheFftOverlap = v.coerceIn(0, 2); setInt(KEY_FFT_OVERLAP, v) }
 
     /** Exponential averaging coefficient, 0 = raw frame, 0.95 = very slow. */
     var spectrumAveraging: Float
-        get() = float(KEY_AVG, 0.55f).coerceIn(0f, 0.95f)
-        set(v) = setFloat(KEY_AVG, v)
+        get() = cacheAvg
+        set(v) { cacheAvg = v.coerceIn(0f, 0.95f); setFloat(KEY_AVG, v) }
 
     var spectrumTilt: Boolean
-        get() = bool(KEY_TILT, false)
-        set(v) = setBool(KEY_TILT, v)
+        get() = cacheTilt
+        set(v) { cacheTilt = v; setBool(KEY_TILT, v) }
 
     var tiltDbPerOctave: Float
-        get() = float(KEY_TILT_DB_OCT, 3f)
-        set(v) = setFloat(KEY_TILT_DB_OCT, v)
+        get() = cacheTiltDbOct
+        set(v) { cacheTiltDbOct = v; setFloat(KEY_TILT_DB_OCT, v) }
 
     var dbFloor: Int
-        get() = int(KEY_DB_FLOOR, -100).coerceIn(-140, -20)
-        set(v) = setInt(KEY_DB_FLOOR, v)
+        get() = cacheDbFloor
+        set(v) { cacheDbFloor = v.coerceIn(-140, -20); setInt(KEY_DB_FLOOR, v) }
 
     /** Top of the dB scale in dBFS (0 = full scale); the floor is [dbFloor]. */
     var dbTop: Int
-        get() = int(KEY_DB_TOP, 0).coerceIn(-60, 20)
-        set(v) = setInt(KEY_DB_TOP, v)
+        get() = cacheDbTop
+        set(v) { cacheDbTop = v.coerceIn(-60, 20); setInt(KEY_DB_TOP, v) }
 
     var peakHold: Boolean
-        get() = bool(KEY_PEAK_HOLD, true)
-        set(v) = setBool(KEY_PEAK_HOLD, v)
+        get() = cachePeakHold
+        set(v) { cachePeakHold = v; setBool(KEY_PEAK_HOLD, v) }
 
     var peakDecayDbPerSec: Float
-        get() = float(KEY_PEAK_DECAY, 14f)
-        set(v) = setFloat(KEY_PEAK_DECAY, v)
+        get() = cachePeakDecay
+        set(v) { cachePeakDecay = v; setFloat(KEY_PEAK_DECAY, v) }
 
     /** 0 = pure linear frequency axis, 1 = pure logarithmic; anything in between blends. */
     var freqScaleBlend: Float
-        get() = float(KEY_FREQ_BLEND, 1f).coerceIn(0f, 1f)
-        set(v) = setFloat(KEY_FREQ_BLEND, v.coerceIn(0f, 1f))
+        get() = cacheFreqBlend
+        set(v) { val c = v.coerceIn(0f, 1f); cacheFreqBlend = c; setFloat(KEY_FREQ_BLEND, c) }
 
     /** Legacy helper kept for the summary strings: true when the axis is essentially logarithmic. */
     val logFrequencyAxis: Boolean get() = freqScaleBlend >= 0.999f
 
     /** Shows the equivalent musical note next to every measurement cursor. */
     var cursorNoteEnabled: Boolean
-        get() = bool(KEY_CURSOR_NOTE, true)
-        set(v) = setBool(KEY_CURSOR_NOTE, v)
+        get() = cacheCursorNote
+        set(v) { cacheCursorNote = v; setBool(KEY_CURSOR_NOTE, v) }
 
     /** Frequency of A4 used for the note readout, 440 Hz by default. */
     var tuningHz: Int
-        get() = int(KEY_TUNING, 440).coerceIn(400, 480)
-        set(v) = setInt(KEY_TUNING, v)
+        get() = cacheTuning
+        set(v) { cacheTuning = v.coerceIn(400, 480); setInt(KEY_TUNING, v) }
 
     var showReadout: Boolean
-        get() = bool(KEY_SHOW_READOUT, true)
-        set(v) = setBool(KEY_SHOW_READOUT, v)
+        get() = cacheShowReadout
+        set(v) { cacheShowReadout = v; setBool(KEY_SHOW_READOUT, v) }
 
     // ---------------------------------------------------------------- waterfall
 
     /** Requested waterfall history in seconds. Rows are thinned to fit the pixel budget. */
     var waterfallHistorySec: Float
-        get() = float(KEY_WF_HISTORY, 12f).coerceIn(1f, 300f)
-        set(v) = setFloat(KEY_WF_HISTORY, v)
+        get() = cacheWfHistory
+        set(v) { cacheWfHistory = v.coerceIn(1f, 300f); setFloat(KEY_WF_HISTORY, v) }
 
     var waterfallColormap: Int
-        get() = int(KEY_WF_COLORMAP, 0)
-        set(v) = setInt(KEY_WF_COLORMAP, v)
+        get() = cacheWfColormap
+        set(v) { cacheWfColormap = v; setInt(KEY_WF_COLORMAP, v) }
 
     var waterfallNewestOnTop: Boolean
-        get() = bool(KEY_WF_NEWEST_TOP, true)
-        set(v) = setBool(KEY_WF_NEWEST_TOP, v)
+        get() = cacheWfNewestTop
+        set(v) { cacheWfNewestTop = v; setBool(KEY_WF_NEWEST_TOP, v) }
 
     var waterfallFps: Int
-        get() = int(KEY_WF_FPS, 24).coerceIn(5, 60)
-        set(v) = setInt(KEY_WF_FPS, v)
+        get() = cacheWfFps
+        set(v) { cacheWfFps = v.coerceIn(5, 60); setInt(KEY_WF_FPS, v) }
 
     var waterfallFreeze: Boolean
-        get() = bool(KEY_WF_FREEZE, false)
-        set(v) = setBool(KEY_WF_FREEZE, v)
+        get() = cacheWfFreeze
+        set(v) { cacheWfFreeze = v; setBool(KEY_WF_FREEZE, v) }
 
     // ---------------------------------------------------------------- waveform
 
     /** 0 = combined (L/R overlaid), 1 = individual (split lanes). */
     var waveStereoMode: Int
-        get() = int(KEY_WAVE_MODE, 0)
-        set(v) = setInt(KEY_WAVE_MODE, v)
+        get() = cacheWaveMode
+        set(v) { cacheWaveMode = v; setInt(KEY_WAVE_MODE, v) }
 
     /** Horizontal time base in milliseconds per division (10 divisions across the view). */
     var waveMsPerDiv: Float
-        get() = float(KEY_WAVE_MS_DIV, 5f).coerceIn(0.02f, 200f)
-        set(v) = setFloat(KEY_WAVE_MS_DIV, v)
+        get() = cacheWaveMsDiv
+        set(v) { cacheWaveMsDiv = v.coerceIn(0.02f, 200f); setFloat(KEY_WAVE_MS_DIV, v) }
 
     var waveGainDbL: Float
-        get() = float(KEY_WAVE_GAIN_L, 0f).coerceIn(-40f, 60f)
-        set(v) = setFloat(KEY_WAVE_GAIN_L, v)
+        get() = cacheWaveGainL
+        set(v) { cacheWaveGainL = v.coerceIn(-40f, 60f); setFloat(KEY_WAVE_GAIN_L, v) }
 
     var waveGainDbR: Float
-        get() = float(KEY_WAVE_GAIN_R, 0f).coerceIn(-40f, 60f)
-        set(v) = setFloat(KEY_WAVE_GAIN_R, v)
+        get() = cacheWaveGainR
+        set(v) { cacheWaveGainR = v.coerceIn(-40f, 60f); setFloat(KEY_WAVE_GAIN_R, v) }
 
     /** When true a gain change (slider or drag) applies to both channels at once. */
     var waveLinkGain: Boolean
-        get() = bool(KEY_WAVE_LINK_GAIN, true)
-        set(v) = setBool(KEY_WAVE_LINK_GAIN, v)
+        get() = cacheWaveLinkGain
+        set(v) { cacheWaveLinkGain = v; setBool(KEY_WAVE_LINK_GAIN, v) }
 
     /** 0 = auto, 1 = normal, 2 = free running. */
     var waveTriggerMode: Int
-        get() = int(KEY_WAVE_TRIG_MODE, 0)
-        set(v) = setInt(KEY_WAVE_TRIG_MODE, v)
+        get() = cacheWaveTrigMode
+        set(v) { cacheWaveTrigMode = v; setInt(KEY_WAVE_TRIG_MODE, v) }
 
     /** Trigger level in full-scale units, -1..1. */
     var waveTriggerLevel: Float
-        get() = float(KEY_WAVE_TRIG_LEVEL, 0f).coerceIn(-1f, 1f)
-        set(v) = setFloat(KEY_WAVE_TRIG_LEVEL, v)
+        get() = cacheWaveTrigLevel
+        set(v) { cacheWaveTrigLevel = v.coerceIn(-1f, 1f); setFloat(KEY_WAVE_TRIG_LEVEL, v) }
 
     /** 0 = rising edge, 1 = falling edge. */
     var waveTriggerEdge: Int
-        get() = int(KEY_WAVE_TRIG_EDGE, 0)
-        set(v) = setInt(KEY_WAVE_TRIG_EDGE, v)
+        get() = cacheWaveTrigEdge
+        set(v) { cacheWaveTrigEdge = v; setInt(KEY_WAVE_TRIG_EDGE, v) }
 
     /** 0 = L+R sum, 1 = L, 2 = R. */
     var waveTriggerSource: Int
-        get() = int(KEY_WAVE_TRIG_SOURCE, 0)
-        set(v) = setInt(KEY_WAVE_TRIG_SOURCE, v)
+        get() = cacheWaveTrigSource
+        set(v) { cacheWaveTrigSource = v; setInt(KEY_WAVE_TRIG_SOURCE, v) }
 
     /** 0 = L/R overlay, 1 = L, 2 = R, 3 = mid, 4 = side. */
     var waveSource: Int
-        get() = int(KEY_WAVE_SOURCE, 0)
-        set(v) = setInt(KEY_WAVE_SOURCE, v)
+        get() = cacheWaveSource
+        set(v) { cacheWaveSource = v; setInt(KEY_WAVE_SOURCE, v) }
 
     var waveAcCoupling: Boolean
-        get() = bool(KEY_WAVE_AC, true)
-        set(v) = setBool(KEY_WAVE_AC, v)
+        get() = cacheWaveAc
+        set(v) { cacheWaveAc = v; setBool(KEY_WAVE_AC, v) }
 
     var waveShowMeasurements: Boolean
-        get() = bool(KEY_WAVE_MEASURE, true)
-        set(v) = setBool(KEY_WAVE_MEASURE, v)
+        get() = cacheWaveMeasure
+        set(v) { cacheWaveMeasure = v; setBool(KEY_WAVE_MEASURE, v) }
 
     var waveDots: Boolean
-        get() = bool(KEY_WAVE_DOTS, false)
-        set(v) = setBool(KEY_WAVE_DOTS, v)
+        get() = cacheWaveDots
+        set(v) { cacheWaveDots = v; setBool(KEY_WAVE_DOTS, v) }
 
     // ---------------------------------------------------------------- vector scope
 
     /** 0 = Lissajous (X = L, Y = R), 1 = goniometer (rotated 45°, M/S). */
     var vectorMode: Int
-        get() = int(KEY_VEC_MODE, 0)
-        set(v) = setInt(KEY_VEC_MODE, v)
+        get() = cacheVecMode
+        set(v) { cacheVecMode = v; setInt(KEY_VEC_MODE, v) }
 
     var vectorPersistence: Float
-        get() = float(KEY_VEC_PERSIST, 0.72f).coerceIn(0f, 0.97f)
-        set(v) = setFloat(KEY_VEC_PERSIST, v)
+        get() = cacheVecPersist
+        set(v) { cacheVecPersist = v.coerceIn(0f, 0.97f); setFloat(KEY_VEC_PERSIST, v) }
 
     var vectorGain: Float
-        get() = float(KEY_VEC_GAIN, 1f).coerceIn(0.05f, 8f)
-        set(v) = setFloat(KEY_VEC_GAIN, v)
+        get() = cacheVecGain
+        set(v) { cacheVecGain = v.coerceIn(0.05f, 8f); setFloat(KEY_VEC_GAIN, v) }
 
     var vectorShowAxes: Boolean
-        get() = bool(KEY_VEC_AXES, true)
-        set(v) = setBool(KEY_VEC_AXES, v)
+        get() = cacheVecAxes
+        set(v) { cacheVecAxes = v; setBool(KEY_VEC_AXES, v) }
 
     var vectorTraceMs: Int
-        get() = int(KEY_VEC_TRACE_MS, 20).coerceIn(2, 200)
-        set(v) = setInt(KEY_VEC_TRACE_MS, v)
+        get() = cacheVecTraceMs
+        set(v) { cacheVecTraceMs = v.coerceIn(2, 200); setInt(KEY_VEC_TRACE_MS, v) }
 
     // ---------------------------------------------------------------- meters
 
     var meterHoldMs: Int
-        get() = int(KEY_METER_HOLD_MS, 1500).coerceIn(0, 10000)
-        set(v) = setInt(KEY_METER_HOLD_MS, v)
+        get() = cacheMeterHoldMs
+        set(v) { cacheMeterHoldMs = v.coerceIn(0, 10000); setInt(KEY_METER_HOLD_MS, v) }
 
     var meterShowCorrelation: Boolean
-        get() = bool(KEY_METER_CORR, true)
-        set(v) = setBool(KEY_METER_CORR, v)
+        get() = cacheMeterCorr
+        set(v) { cacheMeterCorr = v; setBool(KEY_METER_CORR, v) }
 
     var meterShowNumeric: Boolean
-        get() = bool(KEY_METER_NUMERIC, true)
-        set(v) = setBool(KEY_METER_NUMERIC, v)
+        get() = cacheMeterNumeric
+        set(v) { cacheMeterNumeric = v; setBool(KEY_METER_NUMERIC, v) }
 
     // ---------------------------------------------------------------- overlay windows
 
     var overlayOpacity: Int
-        get() = int(KEY_OVERLAY_OPACITY, 100).coerceIn(20, 100)
-        set(v) = setInt(KEY_OVERLAY_OPACITY, v)
+        get() = cacheOverlayOpacity
+        set(v) { cacheOverlayOpacity = v.coerceIn(20, 100); setInt(KEY_OVERLAY_OPACITY, v) }
 
     var windowChrome: Boolean
-        get() = bool(KEY_WIN_CHROME, true)
-        set(v) = setBool(KEY_WIN_CHROME, v)
+        get() = cacheWinChrome
+        set(v) { cacheWinChrome = v; setBool(KEY_WIN_CHROME, v) }
 
     var snapEnabled: Boolean
-        get() = bool(KEY_WIN_SNAP, true)
-        set(v) = setBool(KEY_WIN_SNAP, v)
+        get() = cacheWinSnap
+        set(v) { cacheWinSnap = v; setBool(KEY_WIN_SNAP, v) }
 
     var snapThresholdDp: Int
-        get() = int(KEY_WIN_SNAP_DP, 16).coerceIn(0, 48)
-        set(v) = setInt(KEY_WIN_SNAP_DP, v)
+        get() = cacheWinSnapDp
+        set(v) { cacheWinSnapDp = v.coerceIn(0, 48); setInt(KEY_WIN_SNAP_DP, v) }
 
     var snapMatchSize: Boolean
-        get() = bool(KEY_WIN_MATCH_SIZE, true)
-        set(v) = setBool(KEY_WIN_MATCH_SIZE, v)
+        get() = cacheWinMatchSize
+        set(v) { cacheWinMatchSize = v; setBool(KEY_WIN_MATCH_SIZE, v) }
 
     var linkZoom: Boolean
-        get() = bool(KEY_LINK_ZOOM, true)
-        set(v) = setBool(KEY_LINK_ZOOM, v)
+        get() = cacheLinkZoom
+        set(v) { cacheLinkZoom = v; setBool(KEY_LINK_ZOOM, v) }
 
     var renderFps: Int
-        get() = int(KEY_FPS, 30).coerceIn(5, 60)
-        set(v) = setInt(KEY_FPS, v)
+        get() = cacheFps
+        set(v) { cacheFps = v.coerceIn(5, 60); setInt(KEY_FPS, v) }
 
     var keepScreenOn: Boolean
-        get() = bool(KEY_KEEP_SCREEN_ON, false)
-        set(v) = setBool(KEY_KEEP_SCREEN_ON, v)
+        get() = cacheKeepScreenOn
+        set(v) { cacheKeepScreenOn = v; setBool(KEY_KEEP_SCREEN_ON, v) }
 
     var previewInApp: Boolean
-        get() = bool(KEY_PREVIEW, true)
-        set(v) = setBool(KEY_PREVIEW, v)
+        get() = cachePreview
+        set(v) { cachePreview = v; setBool(KEY_PREVIEW, v) }
 
     /**
      * Accent palette index. The authoritative list (and its length) lives in `ScopeTheme`; clamping
      * here to a hard-coded count is what silently turned Rose/Lime/Ember into Mono.
      */
     var accentTheme: Int
-        get() = int(KEY_ACCENT, 0).coerceIn(0, THEME_INDEX_LIMIT)
-        set(v) = setInt(KEY_ACCENT, v)
+        get() = cacheAccent
+        set(v) { cacheAccent = v.coerceIn(0, THEME_INDEX_LIMIT); setInt(KEY_ACCENT, v) }
 
     /** Scope background index; see [accentTheme] about the upper bound. */
     var scopeBackground: Int
-        get() = int(KEY_SCOPE_BG, 0).coerceIn(0, THEME_INDEX_LIMIT)
-        set(v) = setInt(KEY_SCOPE_BG, v)
+        get() = cacheScopeBg
+        set(v) { cacheScopeBg = v.coerceIn(0, THEME_INDEX_LIMIT); setInt(KEY_SCOPE_BG, v) }
 
     /** Scope backdrop: 0 plain, 1 dot matrix, 2 vignette, 3 scanlines. */
     var scopeBackdrop: Int
-        get() = int(KEY_BACKDROP, 0).coerceIn(0, 3)
-        set(v) = setInt(KEY_BACKDROP, v)
+        get() = cacheBackdrop
+        set(v) { cacheBackdrop = v.coerceIn(0, 3); setInt(KEY_BACKDROP, v) }
 
     /** Draws a soft glow under every trace. */
     var traceGlow: Boolean
-        get() = bool(KEY_GLOW, true)
-        set(v) = setBool(KEY_GLOW, v)
+        get() = cacheGlow
+        set(v) { cacheGlow = v; setBool(KEY_GLOW, v) }
 
     /** Meters layout: 0 = split L/R, 1 = combined L+R, 2 = both. */
     var meterLayout: Int
-        get() = int(KEY_METER_LAYOUT, 0).coerceIn(0, 2)
-        set(v) = setInt(KEY_METER_LAYOUT, v)
+        get() = cacheMeterLayout
+        set(v) { cacheMeterLayout = v.coerceIn(0, 2); setInt(KEY_METER_LAYOUT, v) }
 
     /** Where the per-channel value text goes: 0 under the bars, 1 on the bars. */
     var meterLabelPosition: Int
-        get() = int(KEY_METER_LABELS, 0).coerceIn(0, 1)
-        set(v) = setInt(KEY_METER_LABELS, v)
+        get() = cacheMeterLabels
+        set(v) { cacheMeterLabels = v.coerceIn(0, 1); setInt(KEY_METER_LABELS, v) }
 
     /** Keeps the meter bars narrow and centred instead of filling the window. */
     var meterSlim: Boolean
-        get() = bool(KEY_METER_SLIM, true)
-        set(v) = setBool(KEY_METER_SLIM, v)
+        get() = cacheMeterSlim
+        set(v) { cacheMeterSlim = v; setBool(KEY_METER_SLIM, v) }
 
     /** Scale labels drawn along the meter. */
     var meterShowScale: Boolean
-        get() = bool(KEY_METER_SCALE, true)
-        set(v) = setBool(KEY_METER_SCALE, v)
+        get() = cacheMeterScale
+        set(v) { cacheMeterScale = v; setBool(KEY_METER_SCALE, v) }
 
     fun toolVisible(tool: Tool): Boolean = bool(KEY_TOOL_PREFIX + tool.id, false)
     fun setToolVisible(tool: Tool, visible: Boolean) = setBool(KEY_TOOL_PREFIX + tool.id, visible)
@@ -436,7 +571,7 @@ class Prefs private constructor(context: Context) {
     }
 
     /** Pixel budget driven row count for the waterfall. */
-    fun waterfallMaxRows(bins: Int): Int = (WATERFALL_PIXEL_BUDGET / bins.coerceAtLeast(1)).coerceAtLeast(64)
+    fun waterfallMaxRows(bins: Int): Int = (WATERFALL_PIXEL_BUDGET / bins.coerceAtLeast(1)).coerceIn(64, 16384)
 
     /** Effective rows per second given the requested history length and pixel budget. */
     fun waterfallRowsPerSecond(bins: Int): Float {

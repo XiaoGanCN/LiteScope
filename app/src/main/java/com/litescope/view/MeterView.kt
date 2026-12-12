@@ -36,8 +36,19 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
     private val rect = RectF()
     private val boxRect = RectF()
 
-    private var gradient: LinearGradient? = null
-    private var gradientKey = ""
+    private var gradientV: LinearGradient? = null
+    private var gradVGood = 0
+    private var gradVWarn = 0
+    private var gradVBad = 0
+    private var gradVTop = 0
+    private var gradVBottom = 0
+
+    private var gradientH: LinearGradient? = null
+    private var gradHGood = 0
+    private var gradHWarn = 0
+    private var gradHBad = 0
+    private var gradHLeft = 0
+    private var gradHRight = 0
 
     /** Smoothed display values: rmsL, rmsR, peakL, peakR, rmsSum, peakSum. */
     private val display = FloatArray(6)
@@ -68,23 +79,27 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
         lastFrameAt = now
         val attack = 1f - exp(-dt / 0.025f)
         val release = 1f - exp(-dt / 0.32f)
-        val targets = floatArrayOf(
-            levels.rmsL, levels.rmsR, levels.peakL, levels.peakR, levels.sumRms, levels.sumPeak
-        )
-        for (i in 0..5) {
-            val target = targets[i]
-            val k = if (target > display[i]) attack else release
-            display[i] += (target - display[i]) * k
-        }
+        stepSlot(0, levels.rmsL, attack, release)
+        stepSlot(1, levels.rmsR, attack, release)
+        stepSlot(2, levels.peakL, attack, release)
+        stepSlot(3, levels.peakR, attack, release)
+        stepSlot(4, levels.sumRms, attack, release)
+        stepSlot(5, levels.sumPeak, attack, release)
+    }
+
+    private fun stepSlot(index: Int, target: Float, attack: Float, release: Float) {
+        val cur = display[index]
+        val k = if (target > cur) attack else release
+        display[index] = cur + (target - cur) * k
     }
 
     /** One drawable meter: left, right, or the literal L + R sum. */
     private class Channel(val label: String, val rmsIndex: Int, val peakIndex: Int, val accentAlt: Boolean)
 
     private fun channels(): List<Channel> = when (prefs.meterLayout) {
-        1 -> listOf(Channel("L+R", 4, 5, false))
-        2 -> listOf(Channel("L", 0, 2, false), Channel("R", 1, 3, true), Channel("L+R", 4, 5, false))
-        else -> listOf(Channel("L", 0, 2, false), Channel("R", 1, 3, true))
+        1 -> CHANNELS_COMBINED
+        2 -> CHANNELS_BOTH
+        else -> CHANNELS_SPLIT
     }
 
     private fun Channel.accent(p: Palette): Int = if (accentAlt) p.accentAlt else p.accent
@@ -97,6 +112,12 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
         "L" -> levels.holdL
         "R" -> levels.holdR
         else -> max(levels.holdL, levels.holdR)
+    }
+
+    private fun Channel.clippedAt(levels: com.litescope.dsp.LevelFrame): Long = when (label) {
+        "L" -> levels.clippedAtL
+        "R" -> levels.clippedAtR
+        else -> levels.clippedAt
     }
 
     // ------------------------------------------------------------------ vertical layout
@@ -163,7 +184,7 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
                 accent,
                 Paint.Align.CENTER
             )
-            drawClipRect(canvas, x, top + headerH, barWidth, clipH, levels.clippedAt)
+            drawClipRect(canvas, x, top + headerH, barWidth, clipH, channel.clippedAt(levels))
 
             trackPaint.color = if (p.isLight) 0x14000000 else 0x33000000
             rect.set(x, barsTop, x + barWidth, barsBottom)
@@ -196,11 +217,8 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
     }
 
     /**
-     * Per-channel value text placement in the vertical layout:
-     *  * UNDER   - a centred row of pills below the bars (the default)
-     *  * ON_BAR  - a badge over the middle of each bar
-     *  * BETWEEN - the values centred on the gap between the two meters
-     *  * OUTSIDE - left of the left bar and right of the right bar
+     * Per-channel value pills in the vertical layout. Both placements use the exact same unified
+     * pill primitive so the visual design stays consistent across "Under bars" and "On bars".
      */
     private fun drawVerticalLabels(
         canvas: Canvas,
@@ -215,26 +233,26 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
     ) {
         val p = palette
         val midY = (barsTop + barsBottom) / 2f
-        val badgeH = dp(18f)
-        val groupWidth = barWidth * list.size + gap * (list.size - 1)
-        val groupCenter = groupLeft + groupWidth / 2f
+        val pillH = if (w > dp(96f)) dp(22f) else dp(18f)
 
         when (mode) {
             LABEL_ON_BAR -> {
+                val maxSlotW = if (list.size > 1) (barWidth + gap - dp(3f)) else (w - dp(10f))
+                val pillW = max(barWidth, dp(36f)).coerceAtMost(maxSlotW)
                 list.forEachIndexed { index, channel ->
-                    val x = groupLeft + index * (barWidth + gap)
-                    drawValueBadge(
+                    val centerX = groupLeft + index * (barWidth + gap) + barWidth / 2f
+                    drawValuePill(
                         canvas,
-                        x + dp(1f),
-                        midY - badgeH / 2f,
-                        x + barWidth - dp(1f),
-                        midY + badgeH / 2f,
-                        dbText(channel.peak()),
+                        centerX - pillW / 2f,
+                        midY - pillH / 2f,
+                        centerX + pillW / 2f,
+                        midY + pillH / 2f,
+                        dbText(amplitudeToDb(channel.peak())),
                         channel.accent(p)
                     )
                 }
             }
-            else -> drawUnderRow(canvas, list, w, barsBottom + dp(4f), if (w > dp(96f)) dp(24f) else dp(18f))
+            else -> drawUnderRow(canvas, list, w, barsBottom + dp(4f), pillH)
         }
     }
 
@@ -259,9 +277,8 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
                 top,
                 x + pillWidth,
                 top + height,
-                dbText(channel.peak()),
-                channel.accent(p),
-                height >= dp(22f)
+                dbText(amplitudeToDb(channel.peak())),
+                channel.accent(p)
             )
         }
     }
@@ -323,61 +340,98 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
 
     // ------------------------------------------------------------------ horizontal layout
 
+    /**
+     * Reworked landscape layout:
+     * `[Compact loudness card] [Unified value pills (if Under)] [Ch tag] [Meter bars] [Clip bars]`
+     * with a clean collision-free dB scale strip underneath the bars.
+     */
     private fun drawHorizontal(canvas: Canvas, w: Float, h: Float, levels: com.litescope.dsp.LevelFrame) {
         val p = palette
-        val pad = dp(5f)
+        val pad = dp(6f)
+        val gap = dp(5f)
         val list = channels()
-        val panel = panelLayout(dp(150f))
-        // Condensed: a narrower text block, tighter gaps and slimmer pills than before.
-        val panelWidth = if (panel.rows == 0) 0f else min(w * 0.34f, dp(124f))
-        val pillWidth = if (w > dp(300f)) dp(48f) else dp(40f)
-        val gap = dp(4f)
         val labelMode = prefs.meterLabelPosition
-        // UNDER keeps a pill column on the left.
-        val leftColumn = if (labelMode == LABEL_UNDER) pillWidth else 0f
-        val clipGutter = dp(9f)
-        val pillsLeft = pad + (if (panelWidth > 0f) panelWidth + gap else 0f)
-        val barsLeft = pillsLeft + leftColumn + (if (leftColumn > 0f) gap else 0f)
-        val barsRight = w - pad - clipGutter
-        val showScale = prefs.meterShowScale && h > dp(88f)
-        val scaleH = if (showScale) dp(12f) else 0f
-        val availH = h - pad * 2 - scaleH
-        val rowH = (availH / list.size).coerceAtLeast(dp(16f))
-        val barHeight = min(rowH - dp(6f), dp(26f)).coerceAtLeast(dp(6f))
+        val wantPanel = (prefs.meterShowNumeric || prefs.meterShowCorrelation) && w >= dp(210f)
+        val panel = panelLayout(dp(120f))
+        val panelWidth = if (!wantPanel || panel.rows == 0) 0f else min(w * 0.30f, dp(110f))
+
+        val pillWidth = if (labelMode == LABEL_UNDER) {
+            if (w > dp(280f)) dp(44f) else dp(38f)
+        } else 0f
+        val hasSumLabel = list.any { it.label.length > 1 }
+        val chTagWidth = if (hasSumLabel) dp(22f) else dp(12f)
+        val clipW = dp(5f)
+        val clipGutter = clipW + dp(4f)
+
+        var cursorX = pad
+        val panelLeft = cursorX
+        if (panelWidth > 0f) {
+            cursorX += panelWidth + gap
+        }
+        val pillsLeft = cursorX
+        if (pillWidth > 0f) {
+            cursorX += pillWidth + gap
+        }
+        val chTagCenterX = cursorX + chTagWidth / 2f
+        cursorX += chTagWidth + dp(3f)
+
+        val barsLeft = cursorX
+        val barsRight = (w - pad - clipGutter).coerceAtLeast(barsLeft + dp(24f))
+        val showScale = prefs.meterShowScale && h > dp(74f)
+        val scaleH = if (showScale) dp(14f) else 0f
+        val availH = (h - pad * 2 - scaleH).coerceAtLeast(dp(20f))
+        val rowGap = dp(4f)
+        val rawBarH = (availH - rowGap * (list.size - 1)) / list.size
+        val barHeight = min(rawBarH, dp(26f)).coerceAtLeast(dp(8f))
+        val groupH = barHeight * list.size + rowGap * (list.size - 1)
+        val groupTop = pad + (availH - groupH) / 2f
 
         if (panelWidth > 0f) {
-            drawLoudness(canvas, pad, pad, pad + panelWidth, h - pad, panel, levels)
+            drawLoudness(canvas, panelLeft, pad, panelLeft + panelWidth, h - pad, panel, levels)
         }
 
+        val pillH = min(barHeight + dp(2f), dp(22f)).coerceAtLeast(dp(14f))
         list.forEachIndexed { index, channel ->
-            val rowTop = pad + index * rowH
-            val y = rowTop + (rowH - barHeight) / 2f
+            val y = groupTop + index * (barHeight + rowGap)
+            val midY = y + barHeight / 2f
             val accent = channel.accent(p)
             val peak = channel.peak()
             val rms = channel.rms()
+            val peakStr = dbText(amplitudeToDb(peak))
 
-            when (labelMode) {
-                LABEL_UNDER -> drawValuePill(
+            if (labelMode == LABEL_UNDER && pillWidth > 0f) {
+                drawValuePill(
                     canvas,
                     pillsLeft,
-                    rowTop + (rowH - dp(22f)) / 2f,
+                    midY - pillH / 2f,
                     pillsLeft + pillWidth,
-                    rowTop + (rowH + dp(22f)) / 2f,
-                    dbText(peak),
-                    accent,
-                    w > dp(260f)
+                    midY + pillH / 2f,
+                    peakStr,
+                    accent
                 )
-                else -> Unit // ON_BAR draws over the bar after the fill
             }
 
-            trackPaint.color = if (p.isLight) 0x14000000 else 0x33000000
+            // Dedicated channel letter outside the bar so it never clashes with the bar fill or pill.
+            label(
+                canvas,
+                channel.label,
+                chTagCenterX,
+                midY + dp(3.2f),
+                accent,
+                Paint.Align.CENTER
+            )
+
+            trackPaint.color = if (p.isLight) 0x16000000 else 0x33000000
             rect.set(barsLeft, y, barsRight, y + barHeight)
-            canvas.drawRoundRect(rect, dp(3f), dp(3f), trackPaint)
+            canvas.drawRoundRect(rect, dp(3.5f), dp(3.5f), trackPaint)
 
             if (rms > 1e-5f) {
                 barPaint.shader = meterGradientH(barsLeft, barsRight)
-                rect.set(barsLeft, y, dbToX(rms, barsLeft, barsRight), y + barHeight)
-                canvas.drawRoundRect(rect, dp(3f), dp(3f), barPaint)
+                val fillRight = dbToX(rms, barsLeft, barsRight)
+                if (fillRight > barsLeft + 0.5f) {
+                    rect.set(barsLeft, y, fillRight, y + barHeight)
+                    canvas.drawRoundRect(rect, dp(3.5f), dp(3.5f), barPaint)
+                }
                 barPaint.shader = null
             }
 
@@ -391,51 +445,61 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
             linePaint.strokeWidth = dp(1.5f)
             canvas.drawLine(holdX, y, holdX, y + barHeight, linePaint)
 
-            label(
-                canvas,
-                channel.label,
-                barsLeft + dp(3f),
-                y + barHeight / 2f + dp(3f),
-                if (p.isLight) 0xFF101418.toInt() else accent
-            )
             if (labelMode == LABEL_ON_BAR) {
-                val badgeW = min(dp(46f), (barsRight - barsLeft) / 2f)
-                drawValueBadge(
+                val barSpan = barsRight - barsLeft
+                val onBarW = min(dp(44f), barSpan * 0.45f)
+                val onBarH = min(barHeight - dp(2f), dp(19f)).coerceAtLeast(dp(13f))
+                val pillX = barsLeft + dp(5f)
+                drawValuePill(
                     canvas,
-                    barsLeft + dp(20f),
-                    y + barHeight / 2f - dp(9f),
-                    barsLeft + dp(20f) + badgeW,
-                    y + barHeight / 2f + dp(9f),
-                    dbText(peak),
+                    pillX,
+                    midY - onBarH / 2f,
+                    pillX + onBarW,
+                    midY + onBarH / 2f,
+                    peakStr,
                     accent
                 )
             }
-            // Vertical clip indicator outside the meter, on the right.
+
+            // Latching per-channel clip bar at the right head of each meter.
             drawClipBar(
                 canvas,
-                barsRight + dp(5f),
+                barsRight + dp(4f),
                 y,
-                dp(4f),
+                clipW,
                 barHeight,
-                levels.clippedAt
+                channel.clippedAt(levels)
             )
         }
 
-
         if (showScale) {
             applyGridColors()
-            val scaleY = h - pad + dp(1f)
-            for (db in scaleSteps()) {
+            val ticksTop = groupTop + groupH + dp(2f)
+            val labelY = (h - pad + dp(1f)).coerceAtLeast(ticksTop + dp(10f))
+            var lastRight = -1e9f
+            // Iterate left-to-right (-60 .. 0) so collision skipping is deterministic.
+            val steps = scaleSteps()
+            for (i in steps.size - 1 downTo 0) {
+                val db = steps[i]
                 val x = dbToX(10f.pow(db / 20f), barsLeft, barsRight)
-                canvas.drawLine(x, scaleY - dp(3f), x, scaleY, gridPaint)
-                label(canvas, "$db", x, scaleY - dp(5f), p.dim, Paint.Align.CENTER)
+                canvas.drawLine(x, ticksTop, x, ticksTop + dp(3f), gridMajorPaint)
+                val text = "$db"
+                val tw = labelWidth(text)
+                val tx = (x - tw / 2f).coerceIn(barsLeft, barsRight - tw)
+                if (tx >= lastRight + dp(4f)) {
+                    label(canvas, text, tx, labelY, p.dim, Paint.Align.LEFT)
+                    lastRight = tx + tw
+                }
             }
         }
     }
 
     // ------------------------------------------------------------------ primitives
 
-    /** Rounded value pill, the design's main numeric element. */
+    /**
+     * Single unified value pill used for BOTH "Under bars" and "On bars" placements (vertical and
+     * horizontal), so the typography, radius, border and contrast match everywhere.
+     */
     private fun drawValuePill(
         canvas: Canvas,
         left: Float,
@@ -443,28 +507,38 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
         right: Float,
         bottom: Float,
         text: String,
-        accent: Int,
-        big: Boolean
+        accent: Int
     ) {
-        if (right - left < dp(16f) || bottom - top < dp(12f)) return
+        val pillW = right - left
+        val pillH = bottom - top
+        if (pillW < dp(16f) || pillH < dp(11f)) return
         val p = palette
-        val radius = dp(8f)
+        val radius = dp(6f)
         boxRect.set(left, top, right, bottom)
         boxPaint.style = Paint.Style.FILL
-        boxPaint.color = if (p.isLight) 0x14000000 else 0x33FFFFFF
+        boxPaint.color = p.alpha(p.bg, if (p.isLight) 0.90f else 0.84f)
         canvas.drawRoundRect(boxRect, radius, radius, boxPaint)
         boxPaint.style = Paint.Style.STROKE
         boxPaint.strokeWidth = dp(1f)
-        boxPaint.color = p.alpha(accent, 0.5f)
+        boxPaint.color = p.alpha(accent, 0.60f)
         canvas.drawRoundRect(boxRect, radius, radius, boxPaint)
         boxPaint.style = Paint.Style.FILL
 
-        labelPaint.textSize = (if (big) 13f else 10f) * density
+        // Auto-fit text size cleanly inside the pill width & height.
+        val baseSp = if (pillH >= dp(21f) && pillW >= dp(46f)) 11.5f else 9.5f
+        var textPx = baseSp * density
+        labelPaint.textSize = textPx
+        val maxTextW = pillW - dp(6f)
+        val measured = labelPaint.measureText(text)
+        if (measured > maxTextW && measured > 0f) {
+            textPx = (textPx * (maxTextW / measured)).coerceAtLeast(7.5f * density)
+            labelPaint.textSize = textPx
+        }
         label(
             canvas,
             text,
             (left + right) / 2f,
-            (top + bottom) / 2f + labelPaint.textSize * 0.36f,
+            (top + bottom) / 2f + textPx * 0.35f,
             p.text,
             Paint.Align.CENTER
         )
@@ -482,62 +556,27 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
     ) {
         val p = palette
         val age = SystemClock.elapsedRealtime() - clippedAt
-        val lit = age < 2000L
+        val lit = clippedAt > 0L && age in 0L until 2000L
         val fade = if (lit) (1f - age / 2000f).coerceIn(0.3f, 1f) else 0f
         boxPaint.style = Paint.Style.FILL
         boxPaint.color = if (lit) p.alpha(p.bad, fade) else p.alpha(p.bad, 0.22f)
         boxRect.set(x, y, x + w, y + h)
         canvas.drawRoundRect(boxRect, dp(2f), dp(2f), boxPaint)
-    }
-
-    /** Small translucent badge with a value, used for the on-bar / between / outside placements. */
-    private fun drawValueBadge(
-        canvas: Canvas,
-        left: Float,
-        top: Float,
-        right: Float,
-        bottom: Float,
-        text: String,
-        accent: Int
-    ) {
-        if (right - left < dp(14f) || bottom - top < dp(10f)) return
-        val p = palette
-        val radius = dp(6f)
-        boxRect.set(left, top, right, bottom)
-        boxPaint.style = Paint.Style.FILL
-        boxPaint.color = p.alpha(p.bg, if (p.isLight) 0.72f else 0.62f)
-        canvas.drawRoundRect(boxRect, radius, radius, boxPaint)
-        boxPaint.style = Paint.Style.STROKE
-        boxPaint.strokeWidth = dp(1f)
-        boxPaint.color = p.alpha(accent, 0.6f)
-        canvas.drawRoundRect(boxRect, radius, radius, boxPaint)
-        boxPaint.style = Paint.Style.FILL
-        labelPaint.textSize = 10f * density
-        label(
-            canvas,
-            text,
-            (left + right) / 2f,
-            (top + bottom) / 2f + labelPaint.textSize * 0.36f,
-            p.text,
-            Paint.Align.CENTER
-        )
-        labelPaint.textSize = 9f * density
     }
 
     /** Latching clip rectangle in the meters' own design language. */
     private fun drawClipRect(canvas: Canvas, x: Float, y: Float, w: Float, h: Float, clippedAt: Long) {
         val p = palette
         val age = SystemClock.elapsedRealtime() - clippedAt
-        val lit = age < 2000L
+        val lit = clippedAt > 0L && age in 0L until 2000L
         val fade = if (lit) (1f - age / 2000f).coerceIn(0.3f, 1f) else 0f
         boxPaint.style = Paint.Style.FILL
         boxPaint.color = if (lit) p.alpha(p.bad, fade) else p.alpha(p.bad, 0.22f)
         boxRect.set(x, y, x + w, y + h)
         canvas.drawRoundRect(boxRect, dp(2f), dp(2f), boxPaint)
-        boxPaint.style = Paint.Style.FILL
     }
 
-    /** Dedicated loudness block: text values plus the correlation bar. */
+    /** Dedicated loudness block: text values plus the correlation bar, adapting cleanly to box height. */
     private fun drawLoudness(
         canvas: Canvas,
         left: Float,
@@ -547,22 +586,35 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
         layout: PanelLayout,
         levels: com.litescope.dsp.LevelFrame
     ) {
-        if (right - left < dp(52f) || bottom - top < dp(16f)) return
+        val boxW = right - left
+        val boxH = bottom - top
+        if (boxW < dp(52f) || boxH < dp(20f)) return
         val p = palette
-        boxPaint.style = Paint.Style.FILL
         boxPaint.style = Paint.Style.FILL
         boxPaint.color = p.panel
         boxRect.set(left, top, right, bottom)
         canvas.drawRoundRect(boxRect, dp(7f), dp(7f), boxPaint)
 
-        val rowH = dp(13f)
-        val textLeft = left + dp(6f)
-        val textRight = right - dp(6f)
-        var y = top + rowH - dp(3f)
-        // Header so the block is self-explanatory: everything below is level in dBFS.
-        if (bottom - top > dp(52f)) {
+        canvas.save()
+        canvas.clipRect(boxRect)
+
+        val showHeader = boxH >= dp(92f)
+        val headerH = if (showHeader) dp(11f) else 0f
+        val corrExtra = if (prefs.meterShowCorrelation) dp(8f) else 0f
+        val numRows = if (prefs.meterShowNumeric) (if (layout.twoColumns) 2 else 4) else 0
+        val totalSlots = numRows + (if (prefs.meterShowCorrelation) 1 else 0)
+        val availH = (boxH - dp(8f) - headerH - corrExtra).coerceAtLeast(dp(10f))
+        val rowH = if (totalSlots > 0) min(dp(13f), availH / totalSlots) else dp(13f)
+        val compact = boxW < dp(104f)
+        val savedSize = labelPaint.textSize
+        if (rowH < dp(11f)) labelPaint.textSize = 8f * density
+
+        val textLeft = left + dp(5f)
+        val textRight = right - dp(5f)
+        var y = top + dp(4f) + rowH * 0.78f
+        if (showHeader) {
             label(canvas, "LEVELS dBFS", textLeft, y, p.alpha(p.dim, 0.85f))
-            y += dp(11f)
+            y += headerH
         }
 
         if (prefs.meterShowNumeric) {
@@ -600,40 +652,44 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
                     label(canvas, valueText, textRight, y, p.text, Paint.Align.RIGHT)
                     y += rowH
                 }
-                row("PEAK", dbText(peakDb))
+                row(if (compact) "PK" else "PEAK", dbText(peakDb))
                 row("RMS", dbText(rmsDb))
-                row("CREST", String.format(java.util.Locale.US, "%.1f dB", crest))
-                row("BAL", String.format(java.util.Locale.US, "%+.1f dB", balance))
+                row(if (compact) "CR" else "CREST", String.format(java.util.Locale.US, "%.1f", crest))
+                row("BAL", String.format(java.util.Locale.US, "%+.1f", balance))
             }
         }
 
         if (prefs.meterShowCorrelation) {
-            val corrLabelY = y + dp(2f)
-            val barTop = corrLabelY + dp(4f)
-            val barBottom = barTop + dp(6f)
-            trackPaint.color = if (p.isLight) 0x1A000000 else 0x33000000
-            rect.set(textLeft, barTop, textRight, barBottom)
-            canvas.drawRoundRect(rect, dp(3f), dp(3f), trackPaint)
-            val corr = levels.correlation.coerceIn(-1f, 1f)
-            val mid = (textLeft + textRight) / 2f
-            applyGridColors()
-            canvas.drawLine(mid, barTop - dp(1f), mid, barBottom + dp(1f), gridMajorPaint)
-            val x = textLeft + (corr + 1f) / 2f * (textRight - textLeft)
-            boxPaint.color = when {
-                corr < -0.2f -> p.bad
-                corr < 0.5f -> p.warn
-                else -> p.good
+            val corrLabelY = y + dp(1f)
+            val barTop = corrLabelY + dp(3f)
+            val barBottom = min(barTop + dp(5f), bottom - dp(4f))
+            if (barBottom > barTop + dp(2f)) {
+                trackPaint.color = if (p.isLight) 0x1A000000 else 0x33000000
+                rect.set(textLeft, barTop, textRight, barBottom)
+                canvas.drawRoundRect(rect, dp(2.5f), dp(2.5f), trackPaint)
+                val corr = levels.correlation.coerceIn(-1f, 1f)
+                val mid = (textLeft + textRight) / 2f
+                applyGridColors()
+                canvas.drawLine(mid, barTop - dp(1f), mid, barBottom + dp(1f), gridMajorPaint)
+                val x = textLeft + (corr + 1f) / 2f * (textRight - textLeft)
+                boxPaint.color = when {
+                    corr < -0.2f -> p.bad
+                    corr < 0.5f -> p.warn
+                    else -> p.good
+                }
+                boxRect.set(x - dp(1.5f), barTop - dp(1f), x + dp(1.5f), barBottom + dp(1f))
+                canvas.drawRoundRect(boxRect, dp(1.5f), dp(1.5f), boxPaint)
+                label(
+                    canvas,
+                    String.format(java.util.Locale.US, "CORR %+.2f", corr),
+                    textLeft,
+                    corrLabelY,
+                    p.dim
+                )
             }
-            boxRect.set(x - dp(1.5f), barTop - dp(1.5f), x + dp(1.5f), barBottom + dp(1.5f))
-            canvas.drawRoundRect(boxRect, dp(1.5f), dp(1.5f), boxPaint)
-            label(
-                canvas,
-                String.format(java.util.Locale.US, "CORR %+.2f", corr),
-                textLeft,
-                corrLabelY,
-                p.dim
-            )
         }
+        labelPaint.textSize = savedSize
+        canvas.restore()
     }
 
     // ------------------------------------------------------------------ layout helpers
@@ -653,11 +709,12 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
         if (layout.rows == 0) return 0f
         var h = dp(13f) * layout.rows + dp(9f)
         if (prefs.meterShowCorrelation) h += dp(8f)
+        if (h > dp(52f)) h += dp(11f)
         return h
     }
 
     /** dB values of the scale labels, denser near the top where it matters. */
-    private fun scaleSteps(): IntArray = intArrayOf(0, -6, -12, -20, -30, -45, -60)
+    private fun scaleSteps(): IntArray = SCALE_STEPS
 
     private fun dbToY(amplitude: Float, top: Float, bottom: Float): Float =
         bottom - dbToFraction(amplitude) * (bottom - top)
@@ -665,37 +722,64 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
     private fun dbToX(amplitude: Float, left: Float, right: Float): Float =
         left + dbToFraction(amplitude) * (right - left)
 
+    private fun amplitudeToDb(amplitude: Float): Float = 20f * log10(max(amplitude, 1e-6f))
+
     private fun dbToFraction(amplitude: Float): Float {
-        val db = 20f * log10(max(amplitude, 1e-6f))
+        val db = amplitudeToDb(amplitude)
         return ((db - MIN_DB) / (0f - MIN_DB)).coerceIn(0f, 1f)
     }
 
-    private fun dbText(value: Float): String =
-        if (value <= MIN_DB + 0.5f) "-∞" else String.format(java.util.Locale.US, "%.1f", value)
+    internal fun dbText(db: Float): String =
+        if (db <= MIN_DB + 0.5f) "-∞" else String.format(java.util.Locale.US, "%.1f", db)
 
     private fun meterGradient(top: Float, bottom: Float): LinearGradient {
         val p = palette
-        val key = "v${p.good}-${p.warn}-${p.bad}-${top.toInt()}-${bottom.toInt()}"
-        gradient?.takeIf { gradientKey == key }?.let { return it }
+        val t = top.toInt()
+        val b = bottom.toInt()
+        val cached = gradientV
+        if (cached != null && gradVGood == p.good && gradVWarn == p.warn && gradVBad == p.bad &&
+            gradVTop == t && gradVBottom == b
+        ) {
+            return cached
+        }
         val shader = LinearGradient(
             0f, bottom, 0f, top,
             intArrayOf(p.good, p.good, p.warn, p.bad),
             floatArrayOf(0f, 0.55f, 0.8f, 1f),
             Shader.TileMode.CLAMP
         )
-        gradient = shader
-        gradientKey = key
+        gradientV = shader
+        gradVGood = p.good
+        gradVWarn = p.warn
+        gradVBad = p.bad
+        gradVTop = t
+        gradVBottom = b
         return shader
     }
 
     private fun meterGradientH(left: Float, right: Float): LinearGradient {
         val p = palette
-        return LinearGradient(
+        val l = left.toInt()
+        val r = right.toInt()
+        val cached = gradientH
+        if (cached != null && gradHGood == p.good && gradHWarn == p.warn && gradHBad == p.bad &&
+            gradHLeft == l && gradHRight == r
+        ) {
+            return cached
+        }
+        val shader = LinearGradient(
             left, 0f, right, 0f,
             intArrayOf(p.good, p.good, p.warn, p.bad),
             floatArrayOf(0f, 0.55f, 0.8f, 1f),
             Shader.TileMode.CLAMP
         )
+        gradientH = shader
+        gradHGood = p.good
+        gradHWarn = p.warn
+        gradHBad = p.bad
+        gradHLeft = l
+        gradHRight = r
+        return shader
     }
 
     companion object {
@@ -705,5 +789,14 @@ class MeterView(context: Context) : ScopeView(context, TOOL_ID) {
         /** Value text placements. */
         const val LABEL_UNDER = 0
         const val LABEL_ON_BAR = 1
+
+        private val SCALE_STEPS = intArrayOf(0, -6, -12, -20, -30, -45, -60)
+        private val CHANNELS_SPLIT = listOf(Channel("L", 0, 2, false), Channel("R", 1, 3, true))
+        private val CHANNELS_COMBINED = listOf(Channel("L+R", 4, 5, false))
+        private val CHANNELS_BOTH = listOf(
+            Channel("L", 0, 2, false),
+            Channel("R", 1, 3, true),
+            Channel("L+R", 4, 5, false)
+        )
     }
 }

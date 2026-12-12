@@ -1,11 +1,9 @@
 package com.litescope.core
 
 import android.content.Context
-import android.os.SystemClock
 import com.litescope.audio.SignalGenerator
 import com.litescope.audio.SpectrumAnalyzer
 import com.litescope.audio.WavRecorder
-import com.litescope.dsp.Colormap
 import com.litescope.dsp.LevelFrame
 import com.litescope.dsp.SpectrumFrame
 import java.util.concurrent.atomic.AtomicReference
@@ -56,7 +54,10 @@ class ScopeHub private constructor(context: Context) : Prefs.Listener {
     @Volatile
     private var analyzer: SpectrumAnalyzer? = null
 
-    private var lastWaterfallPush = 0L
+    private var fallbackWaterfallTime = 0.0
+    private var waterfallWasFrozen = false
+    private var waterfallTimeOffset = 0.0
+    private var lastWaterfallInputTime = Double.NaN
 
     /**
      * Rows actually written per second, smoothed. The analyser cannot deliver more frames than it
@@ -66,8 +67,6 @@ class ScopeHub private constructor(context: Context) : Prefs.Listener {
     @Volatile
     var actualWaterfallRowsPerSecond: Float = 0f
         private set
-    private var waterfallColormap = -1
-    private var waterfallBins = -1
 
     val nyquistHz: Float get() = bus.sampleRate / 2f
 
@@ -87,47 +86,47 @@ class ScopeHub private constructor(context: Context) : Prefs.Listener {
     }
 
     /** Called by the capture engine before the first block is written. */
-    fun onCaptureFormatChanged(sampleRate: Int) {
+    @Synchronized fun onCaptureFormatChanged(sampleRate: Int) {
         bus.configure(sampleRate, HISTORY_SECONDS)
         freqAxis.configure(sampleRate / 2f, prefs.freqScaleBlend)
         freqAxis.reset()
         waterfall.clear()
-        lastWaterfallPush = 0L
+        fallbackWaterfallTime = 0.0
+        waterfallTimeOffset = 0.0
+        lastWaterfallInputTime = Double.NaN
+        waterfallWasFrozen = false
         actualWaterfallRowsPerSecond = 0f
     }
 
-    /** Stores a new spectrum frame and appends it to the waterfall when a row is due. */
-    fun publishSpectrum(frame: SpectrumFrame) {
+    /** Every FFT contributes; fixed audio-time buckets retain brief peaks without time stretching. */
+    @Synchronized fun publishSpectrum(frame: SpectrumFrame) {
         spectrum.set(frame)
-        val map = Colormap.fromOrdinal(prefs.waterfallColormap)
-        if (waterfallColormap != map.ordinal) {
-            waterfallColormap = map.ordinal
-            waterfall.setColormap(map)
+        val requestedRate = prefs.waterfallRowsPerSecond(frame.bins)
+        val rate = if (frame.hopSeconds.isFinite() && frame.hopSeconds > 0.0)
+            minOf(requestedRate, (1.0 / frame.hopSeconds).toFloat()) else requestedRate
+        val time = if (frame.timeSeconds.isFinite()) frame.timeSeconds else {
+            fallbackWaterfallTime += 1.0 / rate
+            fallbackWaterfallTime
         }
-        if (waterfallBins != frame.bins) {
-            waterfallBins = frame.bins
-            waterfall.configure(frame.bins, prefs.waterfallMaxRows(frame.bins))
+        if (lastWaterfallInputTime.isFinite() && time < lastWaterfallInputTime) {
+            waterfall.clear()
+            waterfallTimeOffset = 0.0
         }
-        if (prefs.waterfallFreeze) return
-        val rowsPerSecond = prefs.waterfallRowsPerSecond(frame.bins)
-        val now = SystemClock.elapsedRealtime()
-        val interval = (1000f / rowsPerSecond).toLong().coerceAtLeast(1L)
-        if (now - lastWaterfallPush >= interval) {
-            if (lastWaterfallPush > 0L) {
-                val dt = (now - lastWaterfallPush) / 1000f
-                if (dt > 0.002f) {
-                    val instant = 1f / dt
-                    actualWaterfallRowsPerSecond = if (actualWaterfallRowsPerSecond <= 0f) {
-                        instant
-                    } else {
-                        // Slow smoothing: a jumpy estimate made the visible time window breathe.
-                    actualWaterfallRowsPerSecond * 0.97f + instant * 0.03f
-                    }
-                }
-            }
-            lastWaterfallPush = now
-            waterfall.push(frame.db, frame.bins, prefs.dbFloor.toFloat(), prefs.dbTop.toFloat())
+        // Hold suspends the history clock. Resume continues without fabricating missing audio.
+        if (prefs.waterfallFreeze) {
+            if (lastWaterfallInputTime.isFinite()) waterfallTimeOffset += time - lastWaterfallInputTime
+            waterfallWasFrozen = true
+            lastWaterfallInputTime = time
+            return
         }
+        if (waterfallWasFrozen && lastWaterfallInputTime.isFinite()) {
+            waterfallTimeOffset += time - lastWaterfallInputTime
+        }
+        waterfallWasFrozen = false
+        lastWaterfallInputTime = time
+        waterfall.configure(frame.bins, prefs.waterfallMaxRows(frame.bins), frame.binHz, rate)
+        actualWaterfallRowsPerSecond = rate
+        waterfall.append(frame.waterfallDb, frame.bins, time - waterfallTimeOffset)
     }
 
     fun publishLevels(frame: LevelFrame) {

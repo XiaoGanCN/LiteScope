@@ -26,6 +26,10 @@ class AudioBus {
     var sampleRate: Int = 48000
         private set
 
+    /** Distinguishes capture restarts even when the sample rate is unchanged. */
+    @Volatile var captureGeneration: Long = 0L
+        private set
+
     /** Always 2: mono captures are duplicated into both channels. */
     @Volatile
     var channelCount: Int = 2
@@ -44,6 +48,7 @@ class AudioBus {
             ring = FloatArray(capacityFrames * 2)
             writePos = 0
             framesWritten = 0L
+            captureGeneration++
             stopped = false
             cond.signalAll()
         }
@@ -71,27 +76,47 @@ class AudioBus {
     fun write(src: FloatArray, frames: Int, srcChannels: Int = 2) {
         if (frames <= 0) return
         lock.withLock {
-            if (capacityFrames == 0) return
+            val cap = capacityFrames
+            if (cap == 0) return
+            val dst = ring
             var wp = writePos
-            var i = 0
-            var f = 0
-            while (f < frames) {
-                val l: Float
-                val r: Float
-                if (srcChannels >= 2) {
-                    l = src[i]
-                    r = src[i + 1]
-                    i += 2
-                } else {
-                    l = src[i]
-                    r = src[i]
-                    i += 1
+            // If a single write exceeds the ring capacity, skip the frames that would be overwritten.
+            var srcFrame = if (frames > cap) frames - cap else 0
+            var remaining = frames - srcFrame
+            if (srcChannels == 2) {
+                if (frames > cap) wp = (wp + (frames - cap)) % cap
+                while (remaining > 0) {
+                    val chunk = minOf(remaining, cap - wp)
+                    System.arraycopy(src, srcFrame * 2, dst, wp * 2, chunk * 2)
+                    srcFrame += chunk
+                    wp += chunk
+                    if (wp >= cap) wp = 0
+                    remaining -= chunk
                 }
-                ring[wp * 2] = l
-                ring[wp * 2 + 1] = r
-                wp++
-                if (wp >= capacityFrames) wp = 0
-                f++
+            } else if (srcChannels > 2) {
+                if (frames > cap) wp = (wp + (frames - cap)) % cap
+                var i = srcFrame * srcChannels
+                var r = remaining
+                while (r > 0) {
+                    dst[wp * 2] = src[i]
+                    dst[wp * 2 + 1] = src[i + 1]
+                    i += srcChannels
+                    wp++
+                    if (wp >= cap) wp = 0
+                    r--
+                }
+            } else {
+                if (frames > cap) wp = (wp + (frames - cap)) % cap
+                var i = srcFrame
+                var r = remaining
+                while (r > 0) {
+                    val v = src[i++]
+                    dst[wp * 2] = v
+                    dst[wp * 2 + 1] = v
+                    wp++
+                    if (wp >= cap) wp = 0
+                    r--
+                }
             }
             writePos = wp
             framesWritten += frames
@@ -183,67 +208,63 @@ class AudioBus {
             if (start + count > framesWritten) count = (framesWritten - start).toInt()
             if (count <= 0) return 0
 
-            var idx = (start % capacityFrames).toInt()
-            var col = -1
-            var minL = 0f; var maxL = 0f
-            var minR = 0f; var maxR = 0f
-            var minS = 0f; var maxS = 0f
-            var minD = 0f; var maxD = 0f
+            val cap = capacityFrames
+            val buf = ring
+            val startIdx = (start % cap).toInt()
             var written = -1
+            val countLong = count.toLong()
+            val colsLong = columns.toLong()
 
-            fun flush(c: Int) {
+            for (c in 0 until columns) {
+                val fStart = ((c.toLong() * countLong + colsLong - 1L) / colsLong).toInt()
+                val fEnd = (((c + 1L) * countLong + colsLong - 1L) / colsLong).toInt()
                 val base = outOffset + c * COLUMNS_STRIDE
+                if (fEnd <= fStart) {
+                    if (written >= 0) {
+                        System.arraycopy(out, outOffset + written * COLUMNS_STRIDE, out, base, COLUMNS_STRIDE)
+                        written = c
+                    }
+                    continue
+                }
+                var idx = startIdx + fStart
+                if (idx >= cap) idx -= cap
+                var pos = idx * 2
+                val l0 = buf[pos]
+                val r0 = buf[pos + 1]
+                var minL = l0; var maxL = l0
+                var minR = r0; var maxR = r0
+                val s0 = l0 + r0
+                val d0 = l0 - r0
+                var minS = s0; var maxS = s0
+                var minD = d0; var maxD = d0
+                var rem = fEnd - fStart - 1
+                idx++
+                if (idx >= cap) idx = 0
+                while (rem > 0) {
+                    val run = minOf(rem, cap - idx)
+                    pos = idx * 2
+                    val endPos = pos + run * 2
+                    while (pos < endPos) {
+                        val l = buf[pos]
+                        val r = buf[pos + 1]
+                        pos += 2
+                        val s = l + r
+                        val d = l - r
+                        if (l < minL) minL = l else if (l > maxL) maxL = l
+                        if (r < minR) minR = r else if (r > maxR) maxR = r
+                        if (s < minS) minS = s else if (s > maxS) maxS = s
+                        if (d < minD) minD = d else if (d > maxD) maxD = d
+                    }
+                    rem -= run
+                    idx += run
+                    if (idx >= cap) idx = 0
+                }
                 out[base] = minL; out[base + 1] = maxL
                 out[base + 2] = minR; out[base + 3] = maxR
                 out[base + 4] = minS; out[base + 5] = maxS
                 out[base + 6] = minD; out[base + 7] = maxD
                 written = c
             }
-
-            fun fillGap(upTo: Int) {
-                // Columns with no samples (very long time base) repeat the previous column.
-                if (written < 0 || upTo <= written + 1) return
-                val from = outOffset + written * COLUMNS_STRIDE
-                for (c in written + 1 until upTo) {
-                    val to = outOffset + c * COLUMNS_STRIDE
-                    System.arraycopy(out, from, out, to, COLUMNS_STRIDE)
-                }
-                written = upTo - 1
-            }
-
-            for (f in 0 until count) {
-                val c = ((f.toLong() * columns) / count).toInt().coerceIn(0, columns - 1)
-                if (c != col) {
-                    if (col >= 0) flush(col)
-                    fillGap(c)
-                    col = c
-                    val l = ring[idx * 2]
-                    val r = ring[idx * 2 + 1]
-                    val s = l + r
-                    val d = l - r
-                    minL = l; maxL = l
-                    minR = r; maxR = r
-                    minS = s; maxS = s
-                    minD = d; maxD = d
-                } else {
-                    val l = ring[idx * 2]
-                    val r = ring[idx * 2 + 1]
-                    val s = l + r
-                    val d = l - r
-                    if (l < minL) minL = l
-                    if (l > maxL) maxL = l
-                    if (r < minR) minR = r
-                    if (r > maxR) maxR = r
-                    if (s < minS) minS = s
-                    if (s > maxS) maxS = s
-                    if (d < minD) minD = d
-                    if (d > maxD) maxD = d
-                }
-                idx++
-                if (idx >= capacityFrames) idx = 0
-            }
-            if (col >= 0) flush(col)
-            fillGap(columns)
             return columns
         }
     }

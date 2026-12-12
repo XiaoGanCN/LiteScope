@@ -75,9 +75,13 @@ object WindowSnapper {
         for (other in others) {
             considerX(other.left, other)
             considerX(other.right, other)
+            considerX(other.left - w, other)
+            considerX(other.right - w, other)
             considerX(other.left + (other.width - w) / 2, other)
             considerY(other.top, other)
             considerY(other.bottom, other)
+            considerY(other.top - h, other)
+            considerY(other.bottom - h, other)
             considerY(other.top + (other.height - h) / 2, other)
         }
 
@@ -105,7 +109,10 @@ object WindowSnapper {
                 val overlap = overlapLength(outX, outX + outW, ny.left, ny.right)
                 if (overlap > outW * 0.5f) {
                     outW = ny.width
-                    if (abs(ny.left - outX) <= threshold * 2) outX = ny.left
+                    if (abs(ny.left - outX) <= threshold * 2) {
+                        outX = ny.left
+                        snappedX = true
+                    }
                 }
             }
         }

@@ -84,7 +84,7 @@ class SettingsScreen(
     fun build(): View {
         val root = LinearLayout(context)
         root.orientation = LinearLayout.VERTICAL
-        root.setPadding(dp(12), dp(4), dp(12), dp(28))
+        root.setPadding(0, dp(2), 0, dp(8))
 
         buildCapture(root)
         buildSpectrum(root)
@@ -130,7 +130,8 @@ class SettingsScreen(
             "Spectrum analysis rate",
             divisors.map { hz(it.second) },
             summary = {
-                "FFT runs at ${hz(prefs.analysisRate(captureRate))} (capture ÷ ${prefs.analysisDivisor}) — applies instantly"
+                val liveRate = actions.effectiveCaptureRate().let { if (it > 0) it else 48000 }
+                "FFT runs at ${hz(prefs.analysisRate(liveRate))} (capture ÷ ${prefs.analysisDivisor}) — applies instantly"
             },
             get = { divisors.indexOfFirst { it.first == prefs.analysisDivisor }.coerceAtLeast(0) },
             set = { prefs.analysisDivisor = divisors[it].first }
@@ -145,7 +146,7 @@ class SettingsScreen(
             set = { prefs.spectrumChannel = it }
         )
 
-        addButton(card, if (actions.isRecording()) "Stop WAV recording" else "Record captured audio to WAV") {
+        addDynamicButton(card, { if (actions.isRecording()) "Stop WAV recording" else "Record captured audio to WAV" }) {
             actions.toggleRecording()
         }
 
@@ -444,7 +445,10 @@ class SettingsScreen(
             format = { String.format(java.util.Locale.US, "%+.1f dB", it) },
             summary = { if (prefs.waveLinkGain) "Locked to Gain L" else "Used in the split stereo layout" },
             get = { prefs.waveGainDbR },
-            set = { prefs.waveGainDbR = it }
+            set = {
+                prefs.waveGainDbR = it
+                if (prefs.waveLinkGain) prefs.waveGainDbL = it
+            }
         )
 
         addChoice(
@@ -731,20 +735,20 @@ class SettingsScreen(
             card,
             "Accent",
             ScopeTheme.accentNames,
-            summary = { "Used for traces, cursors, meters, the window chrome and the notification" },
+            summary = { "Traces, cursors, meters, chrome and notification" },
             get = { prefs.accentTheme },
-            set = { prefs.accentTheme = it }
+            set = { prefs.accentTheme = it },
+            swatchColor = { ScopeTheme.accentColor(it) }
         )
 
         addChoice(
             card,
             "Background",
             ScopeTheme.backgroundNames,
-            summary = {
-                "${ScopeTheme.backgroundName(prefs.scopeBackground)} — applies to every scope surface and to this page"
-            },
+            summary = { "${ScopeTheme.backgroundName(prefs.scopeBackground)} — scopes and app surface" },
             get = { prefs.scopeBackground },
-            set = { prefs.scopeBackground = it }
+            set = { prefs.scopeBackground = it },
+            swatchColor = { ScopeTheme.backgroundColor(it) }
         )
 
         addChoice(
@@ -759,7 +763,7 @@ class SettingsScreen(
         addSwitch(
             card,
             "Trace glow",
-            { "Soft halo under every trace, for a lit-phosphor look" },
+            { "Soft halo under every trace" },
             { prefs.traceGlow },
             { prefs.traceGlow = it }
         )
@@ -767,39 +771,77 @@ class SettingsScreen(
 
     // ------------------------------------------------------------------ row builders
 
+    private fun maybeDivide(card: LinearLayout) {
+        if (card.childCount > 0) {
+            val div = Ui.divider(context, palette, verticalMarginDp = 4)
+            card.addView(div)
+            updaters.add {
+                div.setBackgroundColor(palette.alpha(palette.text, if (palette.isLight) 0.10f else 0.07f))
+            }
+        }
+    }
+
     private fun section(root: LinearLayout, titleRes: Int): LinearLayout {
+        val headerRow = LinearLayout(context)
+        headerRow.orientation = LinearLayout.HORIZONTAL
+        headerRow.gravity = Gravity.CENTER_VERTICAL
+        headerRow.setPadding(dp(2), dp(10), dp(4), dp(4))
+        headerRow.isClickable = true
+
         val header = TextView(context)
         header.setTextAppearance(R.style.SectionHeader)
+        header.setPadding(0, 0, 0, 0)
         header.setTextColor(accent)
         header.text = context.getString(titleRes).uppercase(java.util.Locale.US)
-        root.addView(header, lpMatch())
+        headerRow.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        val chevron = TextView(context)
+        chevron.text = "▾"
+        chevron.textSize = 12f
+        chevron.setTextColor(palette.dim)
+        headerRow.addView(chevron)
+        root.addView(headerRow, lpMatch())
+
         val card = LinearLayout(context)
         card.orientation = LinearLayout.VERTICAL
         card.background = Ui.card(context, palette)
-        card.setPadding(dp(12), dp(10), dp(12), dp(12))
+        card.setPadding(dp(10), dp(7), dp(10), dp(8))
         root.addView(card, lpMatch())
+
+        headerRow.setOnClickListener {
+            val collapsed = card.visibility == View.VISIBLE
+            card.visibility = if (collapsed) View.GONE else View.VISIBLE
+            chevron.text = if (collapsed) "▸" else "▾"
+            headerRow.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        }
+
         // Sections are built once; the theme can change afterwards, so refresh their colours too.
         updaters.add {
             header.setTextColor(accent)
+            chevron.setTextColor(palette.dim)
             card.background = Ui.card(context, palette)
         }
         return card
     }
 
     private fun addSubHeader(card: LinearLayout, text: String) {
+        maybeDivide(card)
         val tv = TextView(context)
-        tv.text = text
-        tv.setTextColor(palette.text)
-        tv.textSize = 14f
+        tv.text = text.uppercase(java.util.Locale.US)
+        tv.setTextColor(accent)
+        tv.textSize = 10.5f
+        tv.letterSpacing = 0.06f
         tv.setTypeface(Typeface.DEFAULT_BOLD)
-        tv.setPadding(0, dp(14), 0, dp(4))
+        tv.setPadding(0, dp(2), 0, dp(2))
         card.addView(tv, lpMatch())
+        updaters.add { tv.setTextColor(accent) }
     }
 
     private fun addInfo(card: LinearLayout, text: () -> String) {
         val tv = TextView(context)
         tv.setTextAppearance(R.style.RowSummary)
         Ui.styleSummary(tv, palette)
+        tv.setPadding(0, dp(2), 0, dp(2))
         card.addView(tv, lpMatch())
         updaters.add {
             tv.text = text()
@@ -815,11 +857,12 @@ class SettingsScreen(
         get: () -> Boolean,
         set: (Boolean) -> Unit
     ) {
+        maybeDivide(card)
         val row = LinearLayout(context)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.minimumHeight = dp(48)
-        row.setPadding(0, dp(6), 0, 0)
+        row.minimumHeight = dp(36)
+        row.setPadding(0, dp(1), 0, dp(1))
 
         val texts = LinearLayout(context)
         texts.orientation = LinearLayout.VERTICAL
@@ -836,7 +879,7 @@ class SettingsScreen(
 
         val toggle = MaterialSwitch(context)
         toggle.isChecked = get()
-        toggle.minimumHeight = dp(44)
+        toggle.minimumHeight = dp(34)
         Ui.styleSwitch(toggle, palette)
         toggle.setOnCheckedChangeListener { _, checked ->
             if (suppress) return@setOnCheckedChangeListener
@@ -848,7 +891,7 @@ class SettingsScreen(
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            ).apply { marginStart = dp(8) }
         )
         card.addView(row, lpMatch())
         updaters.add {
@@ -867,11 +910,13 @@ class SettingsScreen(
         options: List<String>,
         summary: () -> String,
         get: () -> Int,
-        set: (Int) -> Unit
+        set: (Int) -> Unit,
+        swatchColor: ((Int) -> Int)? = null
     ) {
+        maybeDivide(card)
         val row = LinearLayout(context)
         row.orientation = LinearLayout.VERTICAL
-        row.setPadding(0, dp(10), 0, 0)
+        row.setPadding(0, dp(2), 0, dp(2))
 
         val titleView = TextView(context)
         titleView.setTextAppearance(R.style.RowTitle)
@@ -910,6 +955,16 @@ class SettingsScreen(
             val chip = LayoutInflater.from(context)
                 .inflate(R.layout.item_chip, chips, false) as TextView
             chip.text = labelText
+            if (swatchColor != null) {
+                val dotSize = dp(9)
+                val dot = Ui.circle(
+                    context,
+                    swatchColor(index),
+                    palette.alpha(palette.text, 0.35f)
+                ).apply { setBounds(0, 0, dotSize, dotSize) }
+                chip.setCompoundDrawables(dot, null, null, null)
+                chip.compoundDrawablePadding = dp(5)
+            }
             chip.isClickable = true
             chip.setOnClickListener {
                 if (suppress) return@setOnClickListener
@@ -944,9 +999,10 @@ class SettingsScreen(
         get: () -> Float,
         set: (Float) -> Unit
     ) {
+        maybeDivide(card)
         val row = LinearLayout(context)
         row.orientation = LinearLayout.VERTICAL
-        row.setPadding(0, dp(10), 0, 0)
+        row.setPadding(0, dp(2), 0, dp(1))
 
         val head = LinearLayout(context)
         head.orientation = LinearLayout.HORIZONTAL
@@ -957,20 +1013,23 @@ class SettingsScreen(
         Ui.styleTitle(titleView, palette)
         head.addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        // Editable value: tap it to type an exact number.
+        // Editable monospace value pill: tap to type an exact number.
         val valueView = EditText(context)
-        valueView.setTextAppearance(R.style.RowTitle)
+        valueView.textSize = 11.5f
+        valueView.typeface = Typeface.MONOSPACE
         valueView.setTextColor(accent)
-        valueView.setBackgroundColor(0x00000000)
-        valueView.setPadding(dp(4), dp(2), dp(4), dp(2))
-        valueView.gravity = Gravity.END
+        valueView.background = Ui.pill(context, palette.alpha(accent, 0.10f), palette.alpha(accent, 0.25f))
+        valueView.setPadding(dp(8), dp(2), dp(8), dp(2))
+        valueView.gravity = Gravity.END or Gravity.CENTER_VERTICAL
         valueView.isSingleLine = true
         valueView.inputType = InputType.TYPE_CLASS_NUMBER or
             InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
         valueView.imeOptions = EditorInfo.IME_ACTION_DONE
         head.addView(
             valueView,
-            LinearLayout.LayoutParams(dp(112), ViewGroup.LayoutParams.WRAP_CONTENT)
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(6)
+            }
         )
         row.addView(head, lpMatch())
 
@@ -983,8 +1042,8 @@ class SettingsScreen(
         seek.progressTintList = Ui.tint(accent)
         seek.thumbTintList = Ui.tint(accent)
         seek.max = SLIDER_STEPS
-        seek.minimumHeight = dp(40)
-        row.addView(seek, lpMatch(top = 2))
+        seek.minimumHeight = dp(30)
+        row.addView(seek, lpMatch(top = 1))
 
         fun valueToPos(value: Float): Int {
             val clamped = value.coerceIn(min, max)
@@ -1085,6 +1144,7 @@ class SettingsScreen(
             Ui.styleTitle(titleView, palette)
             Ui.styleSummary(summaryView, palette)
             valueView.setTextColor(accent)
+            valueView.background = Ui.pill(context, palette.alpha(accent, 0.10f), palette.alpha(accent, 0.25f))
             seek.progressTintList = Ui.tint(accent)
             seek.thumbTintList = Ui.tint(accent)
             summaryView.text = summary()
@@ -1095,11 +1155,12 @@ class SettingsScreen(
 
     /** Two-handle control for the displayed dB window (floor .. ceiling). */
     private fun addDbRange(card: LinearLayout) {
+        maybeDivide(card)
         val title = TextView(context)
         title.setTextAppearance(R.style.RowTitle)
         title.text = "Display range"
         Ui.styleTitle(title, palette)
-        card.addView(title, lpMatch(top = 10))
+        card.addView(title, lpMatch(top = 2))
 
         val summary = TextView(context)
         summary.setTextAppearance(R.style.RowSummary)
@@ -1107,7 +1168,7 @@ class SettingsScreen(
         card.addView(summary, lpMatch())
 
         val slider = RangeSlider(context)
-        slider.minValue = -180f
+        slider.minValue = -140f
         slider.maxValue = 20f
         slider.step = 1f
         slider.setPalette(palette)
@@ -1119,31 +1180,40 @@ class SettingsScreen(
             prefs.dbTop = high.roundToInt()
         }
         card.addView(slider, lpMatch())
+        fun formatRange(): String = String.format(
+            java.util.Locale.US,
+            "%d to %d dBFS — drives spectrum & waterfall",
+            prefs.dbFloor,
+            prefs.dbTop
+        )
+        summary.text = formatRange()
         updaters.add {
             slider.setPalette(palette)
             slider.setValues(prefs.dbFloor.toFloat(), prefs.dbTop.toFloat())
-            summary.text = String.format(
-                java.util.Locale.US,
-                "%d dBFS floor · %d dBFS ceiling — also drives the waterfall colours",
-                prefs.dbFloor,
-                prefs.dbTop
-            )
+            summary.text = formatRange()
             Ui.styleTitle(title, palette)
             Ui.styleSummary(summary, palette)
         }
     }
 
     private fun addButton(card: LinearLayout, title: String, action: () -> Unit) {
+        addDynamicButton(card, { title }, action)
+    }
+
+    private fun addDynamicButton(card: LinearLayout, title: () -> String, action: () -> Unit) {
         val button = MaterialButton(context)
-        button.text = title
+        button.text = title()
         Ui.styleButton(button, palette, context)
-        button.minimumHeight = dp(48)
         button.setOnClickListener {
             button.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             action()
+            button.text = title()
         }
-        card.addView(button, lpMatch(top = 12))
-        updaters.add { Ui.styleButton(button, palette, context) }
+        card.addView(button, lpMatch(top = 8))
+        updaters.add {
+            button.text = title()
+            Ui.styleButton(button, palette, context)
+        }
     }
 
     // ------------------------------------------------------------------ helpers

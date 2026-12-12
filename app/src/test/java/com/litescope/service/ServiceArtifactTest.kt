@@ -207,6 +207,8 @@ class ServiceArtifactTest {
         val notification = NotificationFactory.build(context, status, { it == Tool.SPECTRUM }, false, 0f)
         assertNotNull(notification)
         assertTrue(notification.flags and android.app.Notification.FLAG_ONGOING_EVENT != 0)
+        // Blank space on the notification panel must be inert (no root contentIntent dragging back to the app).
+        assertEquals(null, notification.contentIntent)
         assertNotNull(context.getSystemService(NotificationManager::class.java))
     }
 

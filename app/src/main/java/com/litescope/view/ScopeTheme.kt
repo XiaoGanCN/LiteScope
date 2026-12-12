@@ -109,7 +109,7 @@ object ScopeTheme {
         )
     )
 
-    private val cache = HashMap<Int, Palette>()
+    private val cache = arrayOfNulls<Palette>(ACCENTS.size * BACKGROUNDS.size)
 
     val accentNames: List<String> =
         listOf("Teal", "Amber", "Violet", "Ice", "Mono", "Rose", "Lime", "Ember")
@@ -135,11 +135,16 @@ object ScopeTheme {
     fun backgroundColor(index: Int): Int =
         BACKGROUNDS[index.coerceIn(0, BACKGROUNDS.size - 1)].fill
 
-    @Synchronized
     fun palette(prefs: Prefs): Palette {
         val accentIndex = prefs.accentTheme.coerceIn(0, ACCENTS.size - 1)
         val bgIndex = prefs.scopeBackground.coerceIn(0, BACKGROUNDS.size - 1)
-        val key = accentIndex * 16 + bgIndex
+        val key = accentIndex * BACKGROUNDS.size + bgIndex
+        cache[key]?.let { return it }
+        return buildPalette(accentIndex, bgIndex, key)
+    }
+
+    @Synchronized
+    private fun buildPalette(accentIndex: Int, bgIndex: Int, key: Int): Palette {
         cache[key]?.let { return it }
 
         val rawAccent = ACCENTS[accentIndex]

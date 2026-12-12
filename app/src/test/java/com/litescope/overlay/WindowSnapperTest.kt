@@ -111,4 +111,30 @@ class WindowSnapperTest {
         assertEquals(500, result.w)
         assertEquals(100, result.x)
     }
+
+    @Test
+    fun snapsToLeftAndAboveANeighbour() {
+        val other = SnapRect(400, 300, 700, 600) // 300 x 300
+        // Dock to the left of `other` (my right edge near other.left = 400).
+        val leftDock = WindowSnapper.snap(
+            x = 192, y = 305, w = 200, h = 280,
+            others = listOf(other), screenW = 1200, screenH = 1200,
+            threshold = threshold, matchSize = true
+        )
+        assertEquals(200, leftDock.x) // 400 - 200
+        assertEquals(300, leftDock.y)
+        assertEquals(300, leftDock.h)
+        assertTrue(leftDock.snappedX)
+
+        // Dock above `other` (my bottom edge near other.top = 300).
+        val topDock = WindowSnapper.snap(
+            x = 405, y = 94, w = 280, h = 200,
+            others = listOf(other), screenW = 1200, screenH = 1200,
+            threshold = threshold, matchSize = true
+        )
+        assertEquals(100, topDock.y) // 300 - 200
+        assertEquals(400, topDock.x)
+        assertEquals(300, topDock.w)
+        assertTrue(topDock.snappedY)
+    }
 }

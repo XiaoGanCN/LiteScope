@@ -2,7 +2,7 @@ package com.litescope.view
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
@@ -63,13 +63,17 @@ abstract class ScopeView(context: Context, val toolId: String) : View(context), 
     protected val panelPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     protected val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val backdropPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var backdropShader: Shader? = null
-    private var backdropKey = ""
+    private var vignetteShader: Shader? = null
+    private var vignetteW = 0
+    private var vignetteH = 0
+    private var vignetteBg = 0
+    private var scanlineShader: Shader? = null
+    private var scanlineColor = 0
     private var dotPoints = FloatArray(0)
-    private var dotKey = ""
+    private var dotW = 0
+    private var dotH = 0
 
     private var attached = false
-    private var lastDrawAt = 0L
     private var errorCount = 0
     private var lastError: String? = null
     private val frameRunnable = Runnable { if (attached) invalidate() }
@@ -135,6 +139,7 @@ abstract class ScopeView(context: Context, val toolId: String) : View(context), 
     }
 
     final override fun onDraw(canvas: Canvas) {
+        val drawStartAt = SystemClock.uptimeMillis()
         try {
             drawScope(canvas)
             lastError = null
@@ -148,7 +153,7 @@ abstract class ScopeView(context: Context, val toolId: String) : View(context), 
             }
             drawRenderError(canvas, message)
         }
-        scheduleNextFrame()
+        scheduleNextFrame(drawStartAt)
     }
 
     private fun drawRenderError(canvas: Canvas, message: String) {
@@ -163,14 +168,16 @@ abstract class ScopeView(context: Context, val toolId: String) : View(context), 
 
     protected abstract fun drawScope(canvas: Canvas)
 
-    private fun scheduleNextFrame() {
+    private fun scheduleNextFrame(drawStartAt: Long) {
         if (!attached) return
         val fps = prefs.renderFps.coerceIn(5, 60)
+        if (fps >= 60) {
+            postInvalidateOnAnimation()
+            return
+        }
         val interval = 1000L / fps
-        val now = SystemClock.uptimeMillis()
-        val elapsed = now - lastDrawAt
-        lastDrawAt = now
-        val delay = (interval - elapsed).coerceAtLeast(0L)
+        val drawDuration = (SystemClock.uptimeMillis() - drawStartAt).coerceAtLeast(0L)
+        val delay = (interval - drawDuration).coerceAtLeast(0L)
         if (delay <= 2L) {
             postInvalidateOnAnimation()
         } else {
@@ -199,21 +206,22 @@ abstract class ScopeView(context: Context, val toolId: String) : View(context), 
 
     /** Nothing-inspired dot matrix backdrop. */
     private fun drawDotMatrix(canvas: Canvas, p: Palette) {
-        val step = dp(11f)
-        val key = "${width}x${height}"
-        if (dotKey != key) {
+        if (dotW != width || dotH != height) {
+            val step = dp(11f)
             val cols = (width / step).toInt() + 1
             val rows = (height / step).toInt() + 1
             val points = FloatArray(cols * rows * 2)
             var i = 0
             for (r in 0 until rows) {
+                val y = r * step + step / 2f
                 for (c in 0 until cols) {
                     points[i++] = c * step + step / 2f
-                    points[i++] = r * step + step / 2f
+                    points[i++] = y
                 }
             }
             dotPoints = points
-            dotKey = key
+            dotW = width
+            dotH = height
         }
         if (dotPoints.isEmpty()) return
         glowPaint.style = Paint.Style.FILL
@@ -226,31 +234,40 @@ abstract class ScopeView(context: Context, val toolId: String) : View(context), 
 
     /** Soft vignette that fades the corners into the background. */
     private fun drawVignette(canvas: Canvas, p: Palette) {
-        val key = "${width}x${height}-${p.bg}"
-        if (backdropKey != key || backdropShader == null) {
+        if (vignetteW != width || vignetteH != height || vignetteBg != p.bg || vignetteShader == null) {
             val radius = maxOf(width, height) * 0.75f
-            backdropShader = RadialGradient(
-                width / 2f, height / 2f, radius,
+            vignetteShader = RadialGradient(
+                width / 2f, height / 2f, radius.coerceAtLeast(1f),
                 intArrayOf(0x00000000, 0x00000000, p.alpha(0xFF000000.toInt(), if (p.isLight) 0.10f else 0.55f)),
                 floatArrayOf(0f, 0.55f, 1f),
                 Shader.TileMode.CLAMP
             )
-            backdropKey = key
+            vignetteW = width
+            vignetteH = height
+            vignetteBg = p.bg
         }
-        backdropPaint.shader = backdropShader
+        backdropPaint.shader = vignetteShader
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backdropPaint)
         backdropPaint.shader = null
     }
 
-    /** Subtle CRT-style scanlines. */
+    /** Subtle CRT-style scanlines rendered in a single GPU draw call via a repeating shader. */
     private fun drawScanlines(canvas: Canvas, p: Palette) {
-        backdropPaint.color = p.alpha(0xFFFFFFFF.toInt(), if (p.isLight) 0.05f else 0.035f)
-        val step = dp(3f)
-        var y = 0f
-        while (y < height) {
-            canvas.drawRect(0f, y, width.toFloat(), y + dp(1f), backdropPaint)
-            y += step
+        val color = p.alpha(0xFFFFFFFF.toInt(), if (p.isLight) 0.05f else 0.035f)
+        if (scanlineShader == null || scanlineColor != color) {
+            val step = dp(3f).coerceAtLeast(2f)
+            val lineRatio = (dp(1f) / step).coerceIn(0.1f, 0.5f)
+            scanlineShader = LinearGradient(
+                0f, 0f, 0f, step,
+                intArrayOf(color, color, 0x00000000, 0x00000000),
+                floatArrayOf(0f, lineRatio, lineRatio + 0.001f, 1f),
+                Shader.TileMode.REPEAT
+            )
+            scanlineColor = color
         }
+        backdropPaint.shader = scanlineShader
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backdropPaint)
+        backdropPaint.shader = null
     }
 
     /**
@@ -465,7 +482,17 @@ abstract class FreqScopeView(context: Context, toolId: String) : ScopeView(conte
 
     // ------------------------------------------------------------------ frequency axis rendering
 
-    /** Draws the vertical frequency grid lines into the plot area and their labels under it. */
+    // Cached tick frequencies and labels, invalidated when axis, blend or plot width changes.
+    private var cachedTickAxis: FreqAxis? = null
+    private var cachedTickVersion = -1
+    private var cachedTickBlend = -1f
+    private var cachedTickWidthPx = -1
+    private var cachedTicks = FloatArray(0)
+    private var cachedTickMajor = BooleanArray(0)
+    private var cachedTickLabels = emptyArray<String>()
+    private var cachedTickWidths = FloatArray(0)
+
+    /** Draws the vertical frequency grid lines, crisp axis tick notches and frequency labels. */
     protected fun drawFrequencyGrid(
         canvas: Canvas,
         left: Float,
@@ -476,76 +503,216 @@ abstract class FreqScopeView(context: Context, toolId: String) : ScopeView(conte
     ) {
         applyGridColors()
         val a = axis()
-        val ticks = frequencyTicks()
+        val spanWidth = right - left
+        ensureTickCache(a, spanWidth)
+        val ticks = cachedTicks
+        val majors = cachedTickMajor
+        val labels = cachedTickLabels
+        val widths = cachedTickWidths
+        val p = palette
+        val notchH = dp(3f)
+        val minMinorGap = dp(8f)
+        val minLabelGap = dp(6f)
+        val padEdge = dp(1f)
+        var lastLineX = -1e9f
         var lastLabelRight = -1e9f
         lastTickLabelRight = 0f
-        for (hz in ticks) {
-            val x = left + a.hzToX(hz, right - left)
+
+        // Crisp plot axis baselines along the left and bottom edges.
+        canvas.drawLine(left, bottom, right, bottom, gridMajorPaint)
+        canvas.drawLine(left, top, left, bottom, gridMajorPaint)
+
+        for (i in ticks.indices) {
+            val hz = ticks[i]
+            val x = left + a.hzToX(hz, spanWidth)
             if (x < left - 0.5f || x > right + 0.5f) continue
-            val major = isMajorTick(hz)
+            val major = majors[i]
+            if (!major && x - lastLineX < minMinorGap) continue
             canvas.drawLine(x, top, x, bottom, if (major) gridMajorPaint else gridPaint)
+            lastLineX = x
             if (!major) continue
-            val text = formatHz(hz)
-            val w = labelWidth(text)
-            // Keep the label centred on its tick: clamping it (as before) made dense log ranges
-            // look like the labels had drifted away from the grid lines.
-            val textX = x - w / 2f
-            if (textX < left - dp(1f) || textX + w > right + dp(1f)) continue
-            // Skip labels that would collide with the previous one.
-            if (textX < lastLabelRight + dp(6f)) continue
-            label(canvas, text, textX, labelY, palette.dim)
+
+            // Small tick notch into the bottom frequency gutter.
+            canvas.drawLine(x, bottom, x, bottom + notchH, gridMajorPaint)
+
+            val w = widths[i]
+            val textX = (x - w / 2f).coerceIn(left - padEdge, right - w + padEdge)
+            if (textX < lastLabelRight + minLabelGap) continue
+            label(canvas, labels[i], textX, labelY, p.dim)
             lastLabelRight = textX + w
             lastTickLabelRight = lastLabelRight
         }
     }
 
-    /** Frequencies of the grid lines for the current span and scale. */
-    protected fun frequencyTicks(): FloatArray {
-        val a = axis()
-        val out = ArrayList<Float>(24)
+    private fun ensureTickCache(a: FreqAxis, spanWidth: Float) {
         val blend = prefs.freqScaleBlend
-        if (blend > 0.5f && a.startHz > 0f) {
-            var decade = 1f
-            while (decade <= a.endHz * 2f && decade < 1e6f) {
-                for (m in intArrayOf(1, 2, 5)) {
+        val widthBucket = (spanWidth / dp(24f)).toInt()
+        if (cachedTickAxis === a && cachedTickVersion == a.version &&
+            cachedTickBlend == blend && cachedTickWidthPx == widthBucket
+        ) return
+
+        val startHz = a.startHz
+        val endHz = a.endHz
+        val span = a.spanHz
+        val freqs = ArrayList<Float>(48)
+        val majorFlags = ArrayList<Boolean>(48)
+        val labelSteps = ArrayList<Float>(48)
+
+        val useLogDecades = blend > 0.35f && endHz / startHz.coerceAtLeast(10f) >= 2.8f
+        if (useLogDecades) {
+            var decade = 10f
+            while (decade <= endHz * 1.05f && decade < 1e6f) {
+                for (m in DECADE_ALL) {
                     val hz = decade * m
-                    if (hz in a.startHz..a.endHz) out.add(hz)
+                    if (hz < startHz - 0.01f || hz > endHz + 0.01f) continue
+                    freqs.add(hz)
+                    majorFlags.add(m == 1 || m == 2 || m == 5)
+                    labelSteps.add(decade)
                 }
                 decade *= 10f
             }
-        } else {
-            val span = a.spanHz
-            if (span > 0f) {
-                val rawStep = span / 8f
-                val magnitude = 10f.pow(kotlin.math.floor(log10(rawStep.toDouble())).toFloat())
-                val step = when {
-                    rawStep / magnitude <= 1.5f -> magnitude
-                    rawStep / magnitude <= 3.5f -> 2f * magnitude
-                    rawStep / magnitude <= 7.5f -> 5f * magnitude
-                    else -> 10f * magnitude
+        } else if (span > 0f) {
+            // Linear axis or zoomed-in log/blended span: pick a clean 1-2-2.5-5 major step so every
+            // regular division is labeled with enough precision to distinguish adjacent ticks.
+            val targetMajors = (spanWidth / dp(56f)).coerceIn(3f, 10f)
+            val rawStep = span / targetMajors
+            val magnitude = 10f.pow(kotlin.math.floor(log10(rawStep.toDouble())).toFloat())
+            val norm = rawStep / magnitude
+            val majorStep = when {
+                norm <= 1.25f -> magnitude
+                norm <= 2.25f -> 2f * magnitude
+                norm <= 3.5f -> 2.5f * magnitude
+                norm <= 7.0f -> 5f * magnitude
+                else -> 10f * magnitude
+            }
+            val minorStep = majorStep * 0.5f
+            val firstIdx = kotlin.math.ceil((startHz / minorStep).toDouble()).toInt()
+            var idx = firstIdx
+            while (freqs.size < 80) {
+                val hz = idx * minorStep
+                if (hz > endHz + minorStep * 0.01f) break
+                if (hz >= startHz - minorStep * 0.01f) {
+                    freqs.add(hz)
+                    majorFlags.add(idx % 2 == 0)
+                    labelSteps.add(majorStep)
                 }
-                var hz = kotlin.math.ceil(a.startHz / step) * step
-                while (hz <= a.endHz && out.size < 40) {
-                    out.add(hz)
-                    hz += step
-                }
+                idx++
             }
         }
-        return out.toFloatArray()
+
+        val count = freqs.size
+        val tickArr = FloatArray(count)
+        val majArr = BooleanArray(count)
+        val lblArr = Array(count) { "" }
+        val widArr = FloatArray(count)
+        for (i in 0 until count) {
+            val hz = freqs[i]
+            val maj = majorFlags[i]
+            tickArr[i] = hz
+            majArr[i] = maj
+            if (maj) {
+                val lbl = formatTickHz(hz, labelSteps[i])
+                lblArr[i] = lbl
+                widArr[i] = labelWidth(lbl)
+            }
+        }
+        cachedTicks = tickArr
+        cachedTickMajor = majArr
+        cachedTickLabels = lblArr
+        cachedTickWidths = widArr
+        cachedTickAxis = a
+        cachedTickVersion = a.version
+        cachedTickBlend = blend
+        cachedTickWidthPx = widthBucket
     }
 
-    private fun isMajorTick(hz: Float): Boolean {
-        if (hz <= 0f) return false
-        val r = hz / 10f.pow(kotlin.math.floor(log10(hz.toDouble())).toFloat())
-        return abs(r - 1f) < 0.01f || abs(r - 2f) < 0.01f || abs(r - 5f) < 0.01f
+    /** Frequencies of the grid lines for the current span and scale. */
+    protected fun frequencyTicks(): FloatArray {
+        ensureTickCache(axis(), plotWidth.coerceAtLeast(dp(200f)))
+        return cachedTicks
+    }
+
+    /** Formats a tick label with the exact decimal precision required by [stepHz]. */
+    internal fun formatTickHz(hz: Float, stepHz: Float): String {
+        if (abs(hz) < 1e-4f) return "0"
+        return when {
+            hz >= 1_000_000f -> {
+                val decimals = decimalsForStep(stepHz / 1_000_000f)
+                formatFixed(hz / 1_000_000f, decimals, "M")
+            }
+            hz >= 1_000f -> {
+                val stepK = stepHz / 1_000f
+                if (stepHz < 1f) {
+                    val decimals = decimalsForStep(stepHz)
+                    formatFixed(hz, decimals, "")
+                } else {
+                    val decimals = decimalsForStep(stepK)
+                    formatFixed(hz / 1_000f, decimals, "k")
+                }
+            }
+            else -> {
+                val decimals = decimalsForStep(stepHz)
+                formatFixed(hz, decimals, "")
+            }
+        }
+    }
+
+    /** Formats a frequency for readouts/ranges, automatically adding decimals when zoomed in. */
+    protected fun formatHzForSpan(hz: Float, spanHz: Float): String {
+        val step = (spanHz / 20f).coerceAtLeast(0.01f)
+        return when {
+            hz >= 1_000_000f -> formatFixed(hz / 1_000_000f, decimalsForStep(step / 1_000_000f).coerceIn(1, 3), "M")
+            hz >= 1_000f -> {
+                val d = when {
+                    spanHz < 50f -> 3
+                    spanHz < 500f -> 2
+                    spanHz < 5000f -> 1
+                    hz >= 10_000f -> 0
+                    else -> 1
+                }
+                formatFixed(hz / 1_000f, d, "k")
+            }
+            else -> {
+                val d = if (spanHz < 20f) 1 else 0
+                formatFixed(hz, d, "")
+            }
+        }
     }
 
     protected fun formatHz(hz: Float): String = when {
-        hz >= 1_000_000f -> String.format(java.util.Locale.US, "%.1fM", hz / 1_000_000f)
-        hz >= 10_000f -> String.format(java.util.Locale.US, "%.0fk", hz / 1000f)
-        hz >= 1000f -> String.format(java.util.Locale.US, "%.1fk", hz / 1000f)
+        hz >= 1_000_000f -> formatCompact(hz / 1_000_000f, "M")
+        hz >= 10_000f -> formatCompact(hz / 1000f, "k")
+        hz >= 1000f -> formatCompact(hz / 1000f, "k")
         hz >= 10f -> String.format(java.util.Locale.US, "%.0f", hz)
+        hz < 0.05f -> "0"
         else -> String.format(java.util.Locale.US, "%.1f", hz)
+    }
+
+    private fun decimalsForStep(step: Float): Int {
+        if (step <= 0f) return 0
+        for (d in 0..3) {
+            val scaled = step * 10f.pow(d)
+            if (scaled >= 0.5f && abs(scaled - kotlin.math.round(scaled)) < 0.02f) {
+                return d
+            }
+        }
+        return 3
+    }
+
+    private fun formatFixed(value: Float, decimals: Int, suffix: String): String = when (decimals) {
+        0 -> String.format(java.util.Locale.US, "%.0f%s", value, suffix)
+        1 -> String.format(java.util.Locale.US, "%.1f%s", value, suffix)
+        2 -> String.format(java.util.Locale.US, "%.2f%s", value, suffix)
+        else -> String.format(java.util.Locale.US, "%.3f%s", value, suffix)
+    }
+
+    private fun formatCompact(value: Float, suffix: String): String {
+        val rounded = kotlin.math.round(value)
+        return if (abs(value - rounded) < 0.04f) {
+            String.format(java.util.Locale.US, "%.0f%s", rounded, suffix)
+        } else {
+            String.format(java.util.Locale.US, "%.1f%s", value, suffix)
+        }
     }
 
     // ------------------------------------------------------------------ cursors
@@ -559,16 +726,18 @@ abstract class FreqScopeView(context: Context, toolId: String) : ScopeView(conte
         drawLabels: Boolean,
         labelFor: (Cursor) -> String = { formatHz(it.hz) }
     ) {
-        val visible = cursors.visible()
+        val now = SystemClock.uptimeMillis()
+        val visible = cursors.visible(now)
         if (visible.isEmpty()) return
         val p = palette
-        val fading = cursors.fading()
         var labelRow = 0
         for (cursor in visible) {
             val x = hzToX(cursor.hz)
             if (x < plotLeft - 2f || x > plotLeft + plotWidth + 2f) continue
+            // Locked cursors always stay full contrast; unlocked ones stay bright until auto-hide.
+            val lineAlpha = 255
             cursorPaint.color = if (cursor.locked) p.accent else p.accentAlt
-            cursorPaint.alpha = if (fading) 90 else 255
+            cursorPaint.alpha = lineAlpha
             canvas.drawLine(x, top, x, bottom, cursorPaint)
             val handleY = if (handleAtBottom) bottom - dp(7f) else top + dp(7f)
             cursorPaint.style = Paint.Style.FILL
@@ -576,24 +745,27 @@ abstract class FreqScopeView(context: Context, toolId: String) : ScopeView(conte
             canvas.drawCircle(x, handleY, dp(5.5f), cursorPaint)
             cursorPaint.style = Paint.Style.STROKE
             cursorPaint.color = if (cursor.locked) p.accent else p.accentAlt
-            cursorPaint.alpha = if (fading) 90 else 255
+            cursorPaint.alpha = lineAlpha
             canvas.drawCircle(x, handleY, dp(5.5f), cursorPaint)
             if (cursor.locked) {
                 canvas.drawCircle(x, handleY, dp(1.8f), cursorPaint)
             }
             if (drawLabels) {
-                labelPaint.alpha = if (fading) 120 else 255
+                labelPaint.alpha = 255
                 val text = labelFor(cursor)
                 val w = labelWidth(text)
                 val textX = (x + dp(7f)).coerceAtMost(plotLeft + plotWidth - w)
                 val y = if (handleAtBottom) bottom - dp(11f) - labelRow * dp(11f)
                 else top + dp(32f) + labelRow * dp(11f)
                 label(canvas, text, textX, y, if (cursor.locked) p.accent else p.text)
-                labelPaint.alpha = 255
                 labelRow++
             }
         }
         cursorPaint.alpha = 255
         cursorPaint.style = Paint.Style.STROKE
+    }
+
+    companion object {
+        private val DECADE_ALL = intArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9)
     }
 }

@@ -33,7 +33,10 @@ class WavRecorder(private val context: Context) {
         val path: String?
     )
 
-    private val queue = ArrayBlockingQueue<ByteArray>(64)
+    private class Block(var bytes: ByteArray, var length: Int)
+
+    private val queue = ArrayBlockingQueue<Block>(64)
+    private val pool = ArrayBlockingQueue<Block>(64)
 
     @Volatile
     private var writer: Thread? = null
@@ -48,6 +51,9 @@ class WavRecorder(private val context: Context) {
     @Volatile
     var recordedFrames: Long = 0L
         private set
+
+    @Volatile
+    private var writtenBytes: Long = 0L
 
     @Volatile
     var droppedBlocks: Long = 0L
@@ -69,8 +75,6 @@ class WavRecorder(private val context: Context) {
     var channels: Int = 2
         private set
 
-    private var scratch = ShortArray(0)
-
     val recordedSeconds: Float
         get() = if (sampleRate <= 0) 0f else recordedFrames.toFloat() / sampleRate
 
@@ -80,8 +84,10 @@ class WavRecorder(private val context: Context) {
         this.sampleRate = sampleRate
         this.channels = channels.coerceIn(1, 2)
         recordedFrames = 0
+        writtenBytes = 0
         droppedBlocks = 0
         queue.clear()
+        pool.clear()
         val opened = openSink() ?: return false
         sink = opened
         outputUri = opened.uri
@@ -95,19 +101,47 @@ class WavRecorder(private val context: Context) {
     }
 
     /** Called from the capture thread; converts float frames to little endian PCM16 blocks. */
-    fun write(interleaved: FloatArray, frames: Int, channels: Int) {
+    fun write(interleaved: FloatArray, frames: Int, srcChannels: Int) {
         if (!isRecording || frames <= 0) return
-        val samples = frames * channels
-        if (scratch.size < samples) scratch = ShortArray(samples)
-        val bytes = ByteArray(samples * 2)
+        val dstChannels = channels
+        val byteLen = frames * dstChannels * 2
+        val block = pool.poll()?.also {
+            if (it.bytes.size < byteLen) it.bytes = ByteArray(byteLen)
+            it.length = byteLen
+        } ?: Block(ByteArray(byteLen), byteLen)
+        val bytes = block.bytes
         var bi = 0
-        for (i in 0 until samples) {
-            val v = (interleaved[i].coerceIn(-1f, 1f) * 32767f).toInt()
-            bytes[bi++] = (v and 0xFF).toByte()
-            bytes[bi++] = ((v shr 8) and 0xFF).toByte()
+        if (srcChannels == dstChannels) {
+            val samples = frames * srcChannels
+            for (i in 0 until samples) {
+                val v = (interleaved[i].coerceIn(-1f, 1f) * 32767f).toInt()
+                bytes[bi++] = (v and 0xFF).toByte()
+                bytes[bi++] = ((v shr 8) and 0xFF).toByte()
+            }
+        } else if (srcChannels == 1 && dstChannels == 2) {
+            for (i in 0 until frames) {
+                val v = (interleaved[i].coerceIn(-1f, 1f) * 32767f).toInt()
+                val lo = (v and 0xFF).toByte()
+                val hi = ((v shr 8) and 0xFF).toByte()
+                bytes[bi++] = lo; bytes[bi++] = hi
+                bytes[bi++] = lo; bytes[bi++] = hi
+            }
+        } else {
+            val stride = srcChannels.coerceAtLeast(1)
+            for (f in 0 until frames) {
+                val base = f * stride
+                val v = ((interleaved[base] + interleaved[base + 1]) * 0.5f).coerceIn(-1f, 1f) * 32767f
+                val iv = v.toInt()
+                bytes[bi++] = (iv and 0xFF).toByte()
+                bytes[bi++] = ((iv shr 8) and 0xFF).toByte()
+            }
         }
-        if (!queue.offer(bytes)) droppedBlocks++
-        recordedFrames += frames
+        if (queue.offer(block)) {
+            recordedFrames += frames
+        } else {
+            pool.offer(block)
+            droppedBlocks++
+        }
     }
 
     /** Flushes, patches the WAV header and closes the file. Returns the finished media Uri. */
@@ -126,7 +160,8 @@ class WavRecorder(private val context: Context) {
         val uri = s?.uri
         if (s != null) {
             try {
-                val dataBytes = recordedFrames * channels * 2
+                // Patch header with actual bytes written so dropped blocks never corrupt the WAV.
+                val dataBytes = writtenBytes.coerceAtMost(0xFFFF_FFD0L)
                 s.channel.position(0)
                 writeHeader(s.channel, dataBytes, channels, sampleRate)
                 s.channel.close()
@@ -149,6 +184,7 @@ class WavRecorder(private val context: Context) {
                 }
             }
         }
+        pool.clear()
         return uri
     }
 
@@ -163,7 +199,9 @@ class WavRecorder(private val context: Context) {
                 }
                 if (block != null) {
                     try {
-                        writeFully(s.channel, block)
+                        writeFully(s.channel, block.bytes, block.length)
+                        writtenBytes += block.length
+                        pool.offer(block)
                     } catch (t: Throwable) {
                         break
                     }
@@ -178,6 +216,8 @@ class WavRecorder(private val context: Context) {
         val name = "LiteScope_" +
             SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".wav"
         // Preferred: shared Music collection (no permission needed on API 29+).
+        var pendingUri: Uri? = null
+        var pendingPfd: ParcelFileDescriptor? = null
         try {
             val values = ContentValues().apply {
                 put(MediaStore.Audio.Media.DISPLAY_NAME, name)
@@ -185,18 +225,23 @@ class WavRecorder(private val context: Context) {
                 put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/LiteScope")
                 put(MediaStore.Audio.Media.IS_PENDING, 1)
             }
-            val uri = context.contentResolver
+            pendingUri = context.contentResolver
                 .insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
-            if (uri != null) {
-                val pfd = context.contentResolver.openFileDescriptor(uri, "rw")
-                if (pfd != null) {
-                    val channel = FileOutputStream(pfd.fileDescriptor).channel
+            if (pendingUri != null) {
+                pendingPfd = context.contentResolver.openFileDescriptor(pendingUri, "rw")
+                if (pendingPfd != null) {
+                    val channel = FileOutputStream(pendingPfd.fileDescriptor).channel
                     writeHeader(channel, 0, channels, sampleRate)
-                    return Sink(uri, pfd, channel, null)
+                    return Sink(pendingUri, pendingPfd, channel, null)
                 }
             }
         } catch (t: Throwable) {
             // fall through to the app-private location
+        }
+        // Clean up orphaned pending MediaStore entry if opening failed.
+        try { pendingPfd?.close() } catch (_: Throwable) {}
+        if (pendingUri != null) {
+            try { context.contentResolver.delete(pendingUri, null, null) } catch (_: Throwable) {}
         }
         // Fallback: app specific external storage.
         return try {
@@ -215,8 +260,8 @@ class WavRecorder(private val context: Context) {
         }
     }
 
-    private fun writeFully(channel: FileChannel, bytes: ByteArray) {
-        val buffer = ByteBuffer.wrap(bytes)
+    private fun writeFully(channel: FileChannel, bytes: ByteArray, length: Int = bytes.size) {
+        val buffer = ByteBuffer.wrap(bytes, 0, length)
         while (buffer.hasRemaining()) {
             channel.write(buffer)
         }

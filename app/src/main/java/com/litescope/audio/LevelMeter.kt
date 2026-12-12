@@ -18,7 +18,8 @@ class LevelMeter {
     private var holdR = 0f
     private var holdUntilL = 0L
     private var holdUntilR = 0L
-    private var clippedAt = 0L
+    private var clippedAtL = 0L
+    private var clippedAtR = 0L
     private var seq = 0L
 
     fun process(buf: FloatArray, frames: Int, holdMs: Int): LevelFrame {
@@ -43,26 +44,30 @@ class LevelMeter {
             sumL += (l * l).toDouble()
             sumR += (r * r).toDouble()
             sumLR += (l * r).toDouble()
-            val m = (l + r) * 0.5f
-            val sd = (l - r) * 0.5f
+            val sm = l + r
+            val df = l - r
+            val m = sm * 0.5f
+            val sd = df * 0.5f
             sumMid += (m * m).toDouble()
             sumSide += (sd * sd).toDouble()
-            val sm = l + r
             sumSum += (sm * sm).toDouble()
             val asm = abs(sm)
             if (asm > peakSum) peakSum = asm
         }
-        if (peakL >= 0.999f || peakR >= 0.999f) clippedAt = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        if (peakL >= 0.999f) clippedAtL = now
+        if (peakR >= 0.999f) clippedAtR = now
+        val clippedAt = max(clippedAtL, clippedAtR)
 
-        val rmsL = sqrt(sumL / max(1, frames)).toFloat()
-        val rmsR = sqrt(sumR / max(1, frames)).toFloat()
-        val midRms = sqrt(sumMid / max(1, frames)).toFloat()
-        val sideRms = sqrt(sumSide / max(1, frames)).toFloat()
-        val sumRms = sqrt(sumSum / max(1, frames)).toFloat()
+        val invFrames = 1.0 / max(1, frames)
+        val rmsL = sqrt(sumL * invFrames).toFloat()
+        val rmsR = sqrt(sumR * invFrames).toFloat()
+        val midRms = sqrt(sumMid * invFrames).toFloat()
+        val sideRms = sqrt(sumSide * invFrames).toFloat()
+        val sumRms = sqrt(sumSum * invFrames).toFloat()
         val denom = sqrt(sumL * sumR)
         val correlation = if (denom > 1e-12) (sumLR / denom).toFloat().coerceIn(-1f, 1f) else 1f
 
-        val now = SystemClock.elapsedRealtime()
         if (peakL >= holdL || now > holdUntilL) {
             holdL = peakL
             holdUntilL = now + holdMs
@@ -85,7 +90,9 @@ class LevelMeter {
             sumPeak = peakSum,
             sumRms = sumRms,
             clippedAt = clippedAt,
-            seq = seq++
+            seq = seq++,
+            clippedAtL = clippedAtL,
+            clippedAtR = clippedAtR
         )
     }
 }

@@ -10,12 +10,13 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
@@ -32,8 +33,14 @@ class VectorScopeView(context: Context) : ScopeView(context, TOOL_ID) {
     private var phosphorW = 0
     private var phosphorH = 0
     private var samples = FloatArray(0)
+    private var linePts = FloatArray(0)
+    private var lastFadeAt = 0L
 
-    private val fadePaint = Paint()
+    private val dstOut = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+    private val fadePaint = Paint().apply {
+        style = Paint.Style.FILL
+        xfermode = dstOut
+    }
     private val phosTracePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val plot = RectF()
 
@@ -79,7 +86,7 @@ class VectorScopeView(context: Context) : ScopeView(context, TOOL_ID) {
 
     private fun ensurePhosphor(w: Int, h: Int) {
         if (phosphor != null && phosphorW == w && phosphorH == h) return
-        phosphor?.recycle()
+        // Do not recycle a bitmap that a hardware display list may still reference.
         val bmp = Bitmap.createBitmap(max(1, w), max(1, h), Bitmap.Config.ARGB_8888)
         bmp.eraseColor(0)
         phosphor = bmp
@@ -89,11 +96,11 @@ class VectorScopeView(context: Context) : ScopeView(context, TOOL_ID) {
     }
 
     override fun onScopeDetached() {
-        phosphor?.recycle()
         phosphor = null
         phosphorCanvas = null
         phosphorW = 0
         phosphorH = 0
+        lastFadeAt = 0L
     }
 
     override fun drawScope(canvas: Canvas) {
@@ -130,13 +137,15 @@ class VectorScopeView(context: Context) : ScopeView(context, TOOL_ID) {
         val pc = phosphorCanvas
         val bmp = phosphor
         if (pc != null && bmp != null && got > 1) {
-            // Fade the previous trace.
-            val alpha = ((1f - prefs.vectorPersistence) * 110f).toInt().coerceIn(6, 110)
-            fadePaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+            // Frame-rate independent phosphor fade (normalised to 30 fps reference).
+            val now = SystemClock.uptimeMillis()
+            val dt = if (lastFadeAt == 0L) 1f / 30f else ((now - lastFadeAt) / 1000f).coerceIn(0.004f, 0.25f)
+            lastFadeAt = now
+            val persist = prefs.vectorPersistence.coerceIn(0f, 0.97f)
+            val effectiveFade = 1f - persist.pow(dt * 30f)
+            val alpha = (effectiveFade * 110f).toInt().coerceIn(4, 180)
             fadePaint.color = Color.argb(alpha, 0, 0, 0)
-            fadePaint.style = Paint.Style.FILL
             pc.drawRect(0f, 0f, w.toFloat(), h.toFloat(), fadePaint)
-            fadePaint.xfermode = null
 
             val gain = prefs.vectorGain * (size / 2f) * 0.92f
             val goniometer = prefs.vectorMode == 1
@@ -144,33 +153,29 @@ class VectorScopeView(context: Context) : ScopeView(context, TOOL_ID) {
             phosTracePaint.style = Paint.Style.STROKE
             phosTracePaint.strokeWidth = dp(1.3f)
             phosTracePaint.color = p.accent
-            var px = 0f
-            var py = 0f
-            var started = false
-            for (i in 0 until got) {
-                val l = samples[i * 2]
-                val r = samples[i * 2 + 1]
-                val xv: Float
-                val yv: Float
-                if (goniometer) {
-                    xv = (l - r) * inv
-                    yv = (l + r) * inv
-                } else {
-                    xv = l
-                    yv = r
-                }
-                val x = cx + xv * gain
-                val y = cy - yv * gain
-                if (!started) {
-                    px = x
-                    py = y
-                    started = true
-                } else {
-                    pc.drawLine(px, py, x, y, phosTracePaint)
-                    px = x
-                    py = y
-                }
+
+            val segFloats = (got - 1) * 4
+            if (linePts.size < segFloats) linePts = FloatArray(segFloats)
+            val pts = linePts
+            val smp = samples
+            var l0 = smp[0]
+            var r0 = smp[1]
+            var px = cx + (if (goniometer) (l0 - r0) * inv else l0) * gain
+            var py = cy - (if (goniometer) (l0 + r0) * inv else r0) * gain
+            var out = 0
+            for (i in 1 until got) {
+                val l = smp[i * 2]
+                val r = smp[i * 2 + 1]
+                val x = cx + (if (goniometer) (l - r) * inv else l) * gain
+                val y = cy - (if (goniometer) (l + r) * inv else r) * gain
+                pts[out++] = px
+                pts[out++] = py
+                pts[out++] = x
+                pts[out++] = y
+                px = x
+                py = y
             }
+            pc.drawLines(pts, 0, out, phosTracePaint)
             canvas.drawBitmap(bmp, 0f, 0f, null)
         } else if (bmp != null) {
             canvas.drawBitmap(bmp, 0f, 0f, null)

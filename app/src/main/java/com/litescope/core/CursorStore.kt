@@ -1,6 +1,5 @@
 package com.litescope.core
 
-import android.content.Context
 import android.os.SystemClock
 
 /**
@@ -82,6 +81,7 @@ class CursorStore {
 
     fun clear() {
         cursors.clear()
+        active = null
         touch()
     }
 

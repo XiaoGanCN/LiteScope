@@ -19,6 +19,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -26,13 +28,13 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.litescope.R
 import com.litescope.core.Prefs
 import com.litescope.core.ScopeHub
 import com.litescope.core.Tool
 import com.litescope.service.ScopeService
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.materialswitch.MaterialSwitch
 import com.litescope.view.MeterView
 import com.litescope.view.Palette
 import com.litescope.view.ScopeTheme
@@ -56,16 +58,17 @@ class MainActivity : AppCompatActivity(), SettingsScreen.Actions, Prefs.Listener
     private var service: ScopeService? = null
     private var bound = false
 
-    private lateinit var statusTitle: TextView
+    private lateinit var statusBadge: TextView
     private lateinit var statusDetail: TextView
     private lateinit var permissionCard: LinearLayout
     private lateinit var toolsCard: LinearLayout
     private lateinit var previewContainer: LinearLayout
     private lateinit var previewLabel: TextView
     private lateinit var settingsScreen: SettingsScreen
-    private lateinit var testSwitch: MaterialSwitch
-    private var suppressTestSwitch = false
+    private lateinit var recordButton: MaterialButton
 
+    private class ToolDockTile(val disc: View, val icon: ImageView, val label: TextView)
+    private val toolTiles = LinkedHashMap<Tool, ToolDockTile>()
     private val previewViews = LinkedHashMap<Tool, View>()
     // Resolved lazily: a field initialiser would run before the activity context is attached.
     private var paletteCache: Palette? = null
@@ -144,6 +147,17 @@ class MainActivity : AppCompatActivity(), SettingsScreen.Actions, Prefs.Listener
     }
 
     override fun onPrefsChanged(keys: Set<String>) {
+        if (keys.contains("keep_screen_on")) {
+            applyKeepScreenOn()
+        }
+        if (keys.contains("preview_in_app")) {
+            rebuildPreview()
+            refreshStatus()
+        }
+        if (keys.any { it.startsWith("tool_") }) {
+            syncToolSwitches()
+            rebuildPreview()
+        }
         if (!keys.contains("accent_theme") && !keys.contains("scope_bg")) return
         // Material widgets read their colours from the theme, which cannot change in place, so the
         // activity is recreated with the new accent/background theme overlay.
@@ -184,93 +198,92 @@ class MainActivity : AppCompatActivity(), SettingsScreen.Actions, Prefs.Listener
 
     private fun buildContent(): View {
         paletteCache = ScopeTheme.palette(prefs)
+        val p = palette
+        // Sync system bars with the active scope background theme (including light themes).
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = p.bg
+            window.navigationBarColor = p.bg
+        }
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = p.isLight
+            isAppearanceLightNavigationBars = p.isLight
+        }
+
         val scroll = ScrollView(this)
-        scroll.setBackgroundColor(palette.bg)
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(palette.bg))
+        scroll.setBackgroundColor(p.bg)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(p.bg))
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.setPadding(dp(12), dp(14), dp(12), dp(6))
+        root.setPadding(dp(10), dp(10), dp(10), dp(16))
         scroll.addView(root, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        // Header
+        // Compact Header: brand title + live status pill
         val header = LinearLayout(this)
         header.orientation = LinearLayout.HORIZONTAL
         header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(dp(2), 0, dp(2), dp(2))
         val title = TextView(this)
         title.text = getString(R.string.app_name)
-        title.setTextColor(palette.text)
-        title.textSize = 21f
+        title.setTextColor(p.text)
+        title.textSize = 19f
         title.setTypeface(Typeface.DEFAULT_BOLD)
         header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val mode = TextView(this)
-        mode.text = "playback audio inspector"
-        mode.setTextColor(palette.dim)
-        mode.textSize = 11f
-        header.addView(mode)
+        statusBadge = TextView(this)
+        statusBadge.textSize = 10.5f
+        statusBadge.typeface = Typeface.MONOSPACE
+        statusBadge.setPadding(dp(9), dp(3), dp(9), dp(3))
+        header.addView(statusBadge)
         root.addView(header)
 
-        // Status card
-        val statusCard = card(root)
-        statusTitle = TextView(this)
-        statusTitle.setTextAppearance(R.style.RowTitle)
-        statusCard.addView(statusTitle)
+        // Control Deck Card
+        val statusCard = card(root, topDp = 8)
         statusDetail = TextView(this)
         statusDetail.setTextAppearance(R.style.RowSummary)
+        statusDetail.typeface = Typeface.MONOSPACE
+        statusDetail.textSize = 10.5f
+        statusDetail.setLineSpacing(dp(2).toFloat(), 1f)
         statusCard.addView(statusDetail)
 
         val buttons = LinearLayout(this)
         buttons.orientation = LinearLayout.HORIZONTAL
         val startButton = MaterialButton(this)
         startButton.text = "Start capture"
-        startButton.isAllCaps = false
+        Ui.styleButton(startButton, p, this)
         startButton.setOnClickListener { beginCaptureFlow() }
-        buttons.addView(startButton, gridParams(0, end = 4))
+        buttons.addView(startButton, gridParams(top = 8, end = 3))
         val stopButton = MaterialButton(this)
         stopButton.text = "Stop"
-        stopButton.isAllCaps = false
+        Ui.styleButton(stopButton, p, this)
         stopButton.setOnClickListener {
             service?.stopEverything() ?: ScopeService.stopService(this)
             handler.postDelayed({ refreshStatus() }, 300L)
         }
-        buttons.addView(stopButton, gridParams(0, start = 4))
+        buttons.addView(stopButton, gridParams(top = 8, start = 3))
         statusCard.addView(buttons)
 
         val extra = LinearLayout(this)
         extra.orientation = LinearLayout.HORIZONTAL
-        val recordButton = MaterialButton(this)
+        recordButton = MaterialButton(this)
         recordButton.text = "Record WAV"
-        recordButton.isAllCaps = false
+        Ui.styleButton(recordButton, p, this)
         recordButton.setOnClickListener { toggleRecording() }
-        extra.addView(recordButton, gridParams(8, end = 4))
+        extra.addView(recordButton, gridParams(top = 6, end = 3))
         val layoutButton = MaterialButton(this)
         layoutButton.text = "Reset windows"
-        layoutButton.isAllCaps = false
+        Ui.styleButton(layoutButton, p, this)
         layoutButton.setOnClickListener { resetWindowLayout() }
-        extra.addView(layoutButton, gridParams(8, start = 4))
+        extra.addView(layoutButton, gridParams(top = 6, start = 3))
         statusCard.addView(extra)
 
-        val testRow = LinearLayout(this)
-        testRow.orientation = LinearLayout.HORIZONTAL
-        testRow.gravity = Gravity.CENTER_VERTICAL
-        val testText = TextView(this)
-        testText.setTextAppearance(R.style.RowSummary)
-        testText.text = "Test signal generator (works without any playback)"
-        testRow.addView(testText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        testSwitch = MaterialSwitch(this)
-        testSwitch.isChecked = prefs.testSignal
-        testSwitch.setOnCheckedChangeListener { _, checked ->
-            if (!suppressTestSwitch) setTestSignal(checked)
-        }
-        testRow.addView(testSwitch)
-        statusCard.addView(testRow)
-
-        // Permissions + tools
-        permissionCard = card(root)
-        toolsCard = card(root)
+        // Permissions (auto-hidden once all granted) + 5-column Tools Dock
+        permissionCard = card(root, topDp = 8)
+        toolsCard = card(root, topDp = 8)
 
         // Preview
         previewLabel = TextView(this)
         previewLabel.setTextAppearance(R.style.SectionHeader)
+        previewLabel.setTextColor(p.accent)
         previewLabel.text = "LIVE PREVIEW"
         root.addView(previewLabel)
         previewContainer = LinearLayout(this)
@@ -282,11 +295,10 @@ class MainActivity : AppCompatActivity(), SettingsScreen.Actions, Prefs.Listener
 
         val about = TextView(this)
         about.setTextAppearance(R.style.RowSummary)
-        Ui.styleSummary(about, palette)
-        about.setPadding(0, dp(18), 0, dp(24))
-        about.text = "LiteScope captures playback audio through AudioPlaybackCapture (Android 10+). " +
-            "Apps can opt out of playback capture, and DRM protected audio is never captured. " +
-            "Scopes are drawn as \"display over other apps\" windows and can be toggled from the notification."
+        Ui.styleSummary(about, p)
+        about.textSize = 10.5f
+        about.setPadding(dp(2), dp(10), dp(2), dp(12))
+        about.text = "AudioPlaybackCapture (Android 10+) · Apps opting out or DRM streams stay silent."
         root.addView(about)
         return scroll
     }
@@ -299,16 +311,16 @@ class MainActivity : AppCompatActivity(), SettingsScreen.Actions, Prefs.Listener
             marginEnd = dp(end)
         }
 
-    private fun card(parent: LinearLayout): LinearLayout {
+    private fun card(parent: LinearLayout, topDp: Int = 8): LinearLayout {
         val card = LinearLayout(this)
         card.orientation = LinearLayout.VERTICAL
         card.background = Ui.card(this, palette)
-        card.setPadding(dp(12), dp(10), dp(12), dp(12))
+        card.setPadding(dp(10), dp(8), dp(10), dp(8))
         val params = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
-        params.topMargin = dp(12)
+        params.topMargin = dp(topDp)
         parent.addView(card, params)
         return card
     }
@@ -316,91 +328,92 @@ class MainActivity : AppCompatActivity(), SettingsScreen.Actions, Prefs.Listener
     // ------------------------------------------------------------------ status
 
     private fun refreshStatus() {
+        val p = palette
         val status = service?.captureStatus() ?: hub.status.get()
         val active = status.active || service?.isCapturing() == true
-        statusTitle.text = if (active) "Capturing playback audio" else "Not capturing"
-        statusTitle.setTextColor(if (active) palette.accent else palette.warn)
-        Ui.styleSummary(statusDetail, palette)
+        val testing = service?.isTestSignalRunning() ?: hub.generator.isRunning
+
+        val badgeColor = when {
+            active -> p.accent
+            testing -> p.warn
+            else -> p.dim
+        }
+        statusBadge.text = when {
+            testing -> "● TEST"
+            active -> String.format(java.util.Locale.US, "● %.1fkHz", status.sampleRate / 1000f)
+            else -> "○ IDLE"
+        }
+        statusBadge.setTextColor(badgeColor)
+        statusBadge.background = Ui.pill(this, p.alpha(badgeColor, 0.14f), p.alpha(badgeColor, 0.45f))
+
+        Ui.styleSummary(statusDetail, p)
         statusDetail.text = buildString {
-            append(status.describe())
-            if (prefs.analysisDivisor > 1) {
-                append("   ·   analysis ÷${prefs.analysisDivisor}")
-            }
-            append("\nFFT ${prefs.fftSize} · ")
-            append(
-                when (prefs.windowType) {
-                    "HAMMING" -> "Hamming"
-                    "BLACKMAN_HARRIS" -> "Blackman-Harris"
-                    "FLAT_TOP" -> "Flat top"
-                    "RECTANGULAR" -> "Rectangular"
-                    else -> "Hann"
+            when {
+                testing -> append("Generator active · 48.0kHz")
+                active -> {
+                    append(String.format(java.util.Locale.US, "%.1fkHz %s", status.sampleRate / 1000f,
+                        if (status.channels >= 2) "stereo" else "mono"))
+                    if (prefs.analysisDivisor > 1) append(" · ÷${prefs.analysisDivisor}")
                 }
-            )
-            append(" window · render ${prefs.renderFps} fps")
+                else -> append(status.message.ifEmpty { "Ready to capture" })
+            }
+            append(" · FFT ${prefs.fftSize} · ${prefs.renderFps}fps")
             append("\nService: ")
-            append(if (bound) "connected" else "not running")
-            append("  ·  Overlay: ")
-            append(if (canDrawOverlays()) "allowed" else "blocked")
-            if (hub.generator.isRunning) {
-                append("\nTest signal generator active")
-            }
+            append(if (bound) "on" else "off")
+            append(" · Overlay: ")
+            append(if (canDrawOverlays()) "on" else "blocked")
             if (hub.recorder.isRecording) {
-                append("\nRecording ")
-                append(String.format(java.util.Locale.US, "%.1f s", hub.recorder.recordedSeconds))
-            }
-            if (!status.active && status.message.isNotEmpty()) {
-                append("\n")
-                append(status.message)
+                append(String.format(java.util.Locale.US, " · REC %.1fs", hub.recorder.recordedSeconds))
             }
         }
-        val running = service?.isTestSignalRunning() ?: hub.generator.isRunning
-        if (testSwitch.isChecked != running) {
-            suppressTestSwitch = true
-            testSwitch.isChecked = running
-            suppressTestSwitch = false
-        }
+        recordButton.text = if (hub.recorder.isRecording) "Stop recording" else "Record WAV"
         previewLabel.visibility = if (prefs.previewInApp) View.VISIBLE else View.GONE
         previewContainer.visibility = if (prefs.previewInApp) View.VISIBLE else View.GONE
     }
 
     private fun rebuildPermissions() {
+        val needsMic = !hasMic()
+        val needsOverlay = !canDrawOverlays()
+        val needsNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (!needsMic && !needsOverlay && !needsNotif) {
+            permissionCard.visibility = View.GONE
+            return
+        }
+        permissionCard.visibility = View.VISIBLE
         permissionCard.removeAllViews()
         val header = TextView(this)
         header.setTextAppearance(R.style.SectionHeader)
-        header.text = "PERMISSIONS"
-        val headerParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        )
+        header.setTextColor(palette.warn)
+        header.setPadding(0, 0, 0, dp(2))
+        header.text = "PERMISSIONS NEEDED"
         permissionCard.addView(header)
 
-        permissionRow(
-            permissionCard,
-            getString(R.string.perm_audio),
-            hasMic(),
-            "Grant"
-        ) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MIC) }
-
-        permissionRow(
-            permissionCard,
-            getString(R.string.perm_overlay),
-            canDrawOverlays(),
-            "Grant"
-        ) {
-            startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")
-                )
-            )
+        if (needsMic) {
+            permissionRow(
+                permissionCard,
+                getString(R.string.perm_audio),
+                "Grant"
+            ) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MIC) }
         }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (needsOverlay) {
+            permissionRow(
+                permissionCard,
+                getString(R.string.perm_overlay),
+                "Grant"
+            ) {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            }
+        }
+        if (needsNotif && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             permissionRow(
                 permissionCard,
                 getString(R.string.perm_notif),
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-                    PackageManager.PERMISSION_GRANTED,
                 "Grant"
             ) { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIF) }
         }
@@ -409,80 +422,130 @@ class MainActivity : AppCompatActivity(), SettingsScreen.Actions, Prefs.Listener
     private fun permissionRow(
         parent: LinearLayout,
         title: String,
-        granted: Boolean,
         actionLabel: String,
         action: () -> Unit
     ) {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(0, dp(6), 0, 0)
+        row.setPadding(0, dp(4), 0, 0)
         val text = TextView(this)
-        text.setTextAppearance(R.style.RowTitle)
-        text.text = (if (granted) "✓  " else "•  ") + title
-        text.setTextColor(
-            ContextCompat.getColor(this, if (granted) R.color.good else R.color.text)
-        )
+        text.setTextAppearance(R.style.RowSummary)
+        text.text = "• $title"
+        Ui.styleTitle(text, palette)
         row.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (!granted) {
-            val button = MaterialButton(this)
-            button.text = actionLabel
-            Ui.styleButton(button, palette, this)
-            button.setOnClickListener { action() }
-            row.addView(button)
-        }
+        val button = MaterialButton(this)
+        button.text = actionLabel
+        Ui.styleButton(button, palette, this)
+        button.setOnClickListener { action() }
+        row.addView(button)
         parent.addView(row)
     }
 
-    private fun rebuildTools() {
-        toolsCard.removeAllViews()
-        val header = TextView(this)
-        header.setTextAppearance(R.style.SectionHeader)
-        header.text = "TOOLS (ALSO IN THE NOTIFICATION)"
-        toolsCard.addView(header)
-
-        for (tool in Tool.notificationOrder) {
-            val row = LinearLayout(this)
-            row.orientation = LinearLayout.HORIZONTAL
-            row.gravity = Gravity.CENTER_VERTICAL
-            row.setPadding(0, dp(6), 0, 0)
-            val column = LinearLayout(this)
-            column.orientation = LinearLayout.VERTICAL
-            val text = TextView(this)
-            text.setTextAppearance(R.style.RowTitle)
-            text.text = tool.title
-            Ui.styleTitle(text, palette)
-            val desc = TextView(this)
-            desc.setTextAppearance(R.style.RowSummary)
-            desc.text = toolDescription(tool)
-            Ui.styleSummary(desc, palette)
-            column.addView(text, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            column.addView(desc, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            row.addView(column, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            val toggle = MaterialSwitch(this)
-            toggle.isChecked = prefs.toolVisible(tool)
-            Ui.styleSwitch(toggle, palette)
-            toggle.setOnCheckedChangeListener { _, checked ->
-                prefs.setToolVisible(tool, checked)
-                rebuildPreview()
-                if (checked && !canDrawOverlays()) {
-                    toast("Grant \"display over other apps\" to float this tool")
-                }
-                if (checked && !hasMic()) {
-                    toast("Microphone permission is required to capture playback")
-                }
-            }
-            row.addView(toggle)
-            toolsCard.addView(row)
+    private fun syncToolSwitches() {
+        val p = palette
+        for ((tool, tile) in toolTiles) {
+            styleToolTile(tile, prefs.toolVisible(tool), p)
         }
     }
 
-    private fun toolDescription(tool: Tool): String = when (tool) {
-        Tool.SPECTRUM -> "Real-time FFT with peak hold and pinch zoom"
-        Tool.WATERFALL -> "Spectrogram history of the captured audio"
-        Tool.WAVEFORM -> "Oscilloscope: overlay, split or summed stereo, trigger and zoom"
-        Tool.VECTOR -> "Lissajous / goniometer stereo image"
-        Tool.METERS -> "Peak, RMS, correlation and balance"
+    private fun styleToolTile(tile: ToolDockTile, on: Boolean, p: Palette) {
+        tile.disc.background = Ui.circle(
+            this,
+            if (on) p.accent else p.alpha(p.text, 0.08f),
+            if (on) null else p.alpha(p.accent, 0.28f)
+        )
+        tile.icon.setColorFilter(if (on) p.bg else p.accent)
+        tile.label.setTextColor(if (on) p.text else p.dim)
+    }
+
+    private fun toolIconRes(tool: Tool): Int = when (tool) {
+        Tool.SPECTRUM -> R.drawable.ic_tool_spectrum
+        Tool.WATERFALL -> R.drawable.ic_tool_waterfall
+        Tool.WAVEFORM -> R.drawable.ic_tool_wave
+        Tool.VECTOR -> R.drawable.ic_tool_vector
+        Tool.METERS -> R.drawable.ic_tool_meters
+    }
+
+    private fun rebuildTools() {
+        val p = palette
+        toolsCard.removeAllViews()
+        toolTiles.clear()
+
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.setPadding(0, 0, 0, dp(6))
+        val header = TextView(this)
+        header.setTextAppearance(R.style.SectionHeader)
+        header.setTextColor(p.accent)
+        header.setPadding(0, 0, 0, 0)
+        header.text = "TOOLS"
+        head.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val hint = TextView(this)
+        hint.text = "also in notification & QS tile"
+        hint.textSize = 10f
+        hint.setTextColor(p.dim)
+        head.addView(hint)
+        toolsCard.addView(head)
+
+        // 5-column visual icon dock matching the notification control panel.
+        val dock = LinearLayout(this)
+        dock.orientation = LinearLayout.HORIZONTAL
+        dock.gravity = Gravity.CENTER
+        for (tool in Tool.notificationOrder) {
+            val slot = LinearLayout(this)
+            slot.orientation = LinearLayout.VERTICAL
+            slot.gravity = Gravity.CENTER_HORIZONTAL
+            slot.setPadding(dp(2), dp(2), dp(2), dp(2))
+            slot.isClickable = true
+
+            val discSize = dp(38)
+            val disc = FrameLayout(this)
+            val icon = ImageView(this)
+            icon.setImageResource(toolIconRes(tool))
+            icon.scaleType = ImageView.ScaleType.FIT_CENTER
+            val iconSize = dp(20)
+            disc.addView(icon, FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER))
+            slot.addView(disc, LinearLayout.LayoutParams(discSize, discSize))
+
+            val label = TextView(this)
+            label.text = tool.title
+            label.textSize = 10.5f
+            label.maxLines = 1
+            label.gravity = Gravity.CENTER
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            lp.topMargin = dp(4)
+            slot.addView(label, lp)
+
+            val tile = ToolDockTile(disc, icon, label)
+            styleToolTile(tile, prefs.toolVisible(tool), p)
+            slot.setOnClickListener {
+                slot.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                val next = !prefs.toolVisible(tool)
+                prefs.setToolVisible(tool, next)
+                val svc = service
+                if (svc != null) {
+                    svc.overlays.attach()
+                    svc.overlays.syncVisibility()
+                    svc.refreshNotification()
+                } else {
+                    ScopeService.setToolVisible(this, tool, next)
+                }
+                if (next && !canDrawOverlays()) {
+                    toast("Grant \"display over other apps\" to float this tool")
+                }
+                if (next && !hasMic()) {
+                    toast("Microphone permission is required to capture playback")
+                }
+            }
+            toolTiles[tool] = tile
+            dock.addView(slot, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        toolsCard.addView(dock)
     }
 
     // ------------------------------------------------------------------ preview
@@ -490,37 +553,42 @@ class MainActivity : AppCompatActivity(), SettingsScreen.Actions, Prefs.Listener
     private fun rebuildPreview() {
         clearPreview()
         if (!prefs.previewInApp) return
+        val p = palette
         for (tool in Tool.notificationOrder) {
             if (!prefs.toolVisible(tool)) continue
             val view = createScopeView(tool)
             val wrapper = LinearLayout(this)
             wrapper.orientation = LinearLayout.VERTICAL
-            wrapper.setPadding(dp(6), dp(6), dp(6), dp(6))
-            wrapper.background = Ui.surface(this, palette.panel, palette.alpha(palette.accent, 0.18f), 14f)
+            wrapper.setPadding(dp(4), dp(4), dp(4), dp(4))
+            wrapper.background = Ui.surface(this, p.panel, p.alpha(p.accent, 0.22f), 11f)
             wrapper.clipToOutline = true
             val caption = TextView(this)
-            caption.setTextAppearance(R.style.RowSummary)
-            Ui.styleSummary(caption, palette)
-            caption.text = tool.title
+            caption.text = tool.title.uppercase(java.util.Locale.US)
+            caption.textSize = 9.5f
+            caption.letterSpacing = 0.08f
+            caption.setTypeface(Typeface.DEFAULT_BOLD)
+            caption.setTextColor(p.accent)
+            caption.setPadding(dp(4), 0, 0, dp(2))
             wrapper.addView(caption)
             val params = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(if (tool == Tool.VECTOR || tool == Tool.METERS) 220 else 170)
+                dp(if (tool == Tool.VECTOR || tool == Tool.METERS) 176 else 146)
             )
-            params.topMargin = dp(4)
             wrapper.addView(view, params)
             val wrapperParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            wrapperParams.topMargin = dp(8)
+            wrapperParams.topMargin = dp(6)
             previewContainer.addView(wrapper, wrapperParams)
             previewViews[tool] = view
         }
         if (previewViews.isEmpty()) {
             val hint = TextView(this)
             hint.setTextAppearance(R.style.RowSummary)
-            hint.text = "Enable a tool above to preview it here."
+            Ui.styleSummary(hint, p)
+            hint.setPadding(dp(2), dp(2), dp(2), dp(4))
+            hint.text = "Tap a tool above to preview it here."
             previewContainer.addView(hint)
         }
     }

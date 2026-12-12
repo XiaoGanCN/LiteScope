@@ -92,8 +92,7 @@ class QuickSettingsPanel(
             setStroke(dp(5f).toInt(), palette.alpha(palette.accent, 0.16f))
         }
         column.background = android.graphics.drawable.LayerDrawable(arrayOf(glow, inner))
-        column.setPadding(dpInt(14), dpInt(8), dpInt(14), dpInt(12))
-        column.setPadding(dpInt(12), dpInt(8), dpInt(12), dpInt(12))
+        column.setPadding(dpInt(10), dpInt(6), dpInt(10), dpInt(10))
 
         column.addView(buildHeader(tool, palette))
 
@@ -114,7 +113,8 @@ class QuickSettingsPanel(
         ))
 
         val width = (screen.x * 0.72f).toInt().coerceIn(dpInt(240), dpInt(380))
-        val height = (screen.y * 0.5f).toInt().coerceAtLeast(dpInt(260))
+        val maxHeight = (screen.y - dpInt(60)).coerceAtLeast(dpInt(180))
+        val height = (screen.y * 0.5f).toInt().coerceIn(dpInt(180), maxHeight)
         val p = WindowManager.LayoutParams(
             width,
             height,
@@ -143,17 +143,19 @@ class QuickSettingsPanel(
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
         val title = TextView(context)
-        title.text = tool.title
+        title.text = tool.title.uppercase(java.util.Locale.US)
         title.setTextColor(palette.accent)
-        title.textSize = 13f
+        title.textSize = 11.5f
+        title.letterSpacing = 0.08f
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
         row.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val close = ImageView(context)
         close.setImageResource(R.drawable.ic_close)
         close.setColorFilter(palette.dim)
-        close.setPadding(dpInt(6), dpInt(6), dpInt(6), dpInt(6))
+        close.setPadding(dpInt(5), dpInt(5), dpInt(5), dpInt(5))
         close.isClickable = true
         close.setOnClickListener { dismiss() }
-        row.addView(close, LinearLayout.LayoutParams(dpInt(32), dpInt(32)))
+        row.addView(close, LinearLayout.LayoutParams(dpInt(28), dpInt(28)))
         return row
     }
 
@@ -274,7 +276,7 @@ class QuickSettingsPanel(
         val title = label("Display range (dBFS)", palette)
         body.addView(title)
         val slider = RangeSlider(context)
-        slider.minValue = -180f
+        slider.minValue = -140f
         slider.maxValue = 20f
         slider.step = 1f
         slider.defaultLow = -100f
@@ -289,6 +291,9 @@ class QuickSettingsPanel(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ))
+        refreshable += {
+            slider.setValues(prefs.dbFloor.toFloat(), prefs.dbTop.toFloat())
+        }
     }
 
     private fun hint(body: LinearLayout, text: String, palette: Palette) {
@@ -304,8 +309,8 @@ class QuickSettingsPanel(
         val view = TextView(context)
         view.text = text
         view.setTextColor(palette.dim)
-        view.textSize = 11f
-        view.setPadding(0, dpInt(8), 0, dpInt(2))
+        view.textSize = 10.5f
+        view.setPadding(0, dpInt(6), 0, dpInt(2))
         return view
     }
 
@@ -348,31 +353,31 @@ class QuickSettingsPanel(
         text.textSize = 12f
         row.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val box = TextView(context)
-        box.text = if (get()) "ON" else "OFF"
+        fun syncBox(on: Boolean) {
+            box.text = if (on) "ON" else "OFF"
+            box.setTextColor(if (on) palette.bg else palette.dim)
+            (box.background as GradientDrawable).setColor(
+                if (on) palette.accent else palette.alpha(palette.text, 0.12f)
+            )
+        }
         box.textSize = 11f
         box.gravity = Gravity.CENTER
-        box.setTextColor(if (get()) palette.bg else palette.dim)
-        box.background = GradientDrawable().apply {
-            cornerRadius = dp(8f)
-            setColor(if (get()) palette.accent else palette.alpha(palette.text, 0.12f))
-        }
+        box.background = GradientDrawable().apply { cornerRadius = dp(8f) }
+        syncBox(get())
         box.setPadding(dpInt(12), dpInt(5), dpInt(12), dpInt(5))
         box.isClickable = true
         box.setOnClickListener {
             box.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
             val next = !get()
             set(next)
-            box.text = if (next) "ON" else "OFF"
-            box.setTextColor(if (next) palette.bg else palette.dim)
-            (box.background as GradientDrawable).setColor(
-                if (next) palette.accent else palette.alpha(palette.text, 0.12f)
-            )
+            syncBox(next)
         }
         row.addView(box, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ))
         body.addView(row)
+        refreshable += { syncBox(get()) }
     }
 
     private fun choice(
@@ -400,11 +405,11 @@ class QuickSettingsPanel(
         options.forEachIndexed { index, text ->
             val chip = TextView(context)
             chip.text = text
-            chip.textSize = 11f
+            chip.textSize = 10.5f
             chip.gravity = Gravity.CENTER
-            chip.setPadding(dpInt(10), dpInt(6), dpInt(10), dpInt(6))
+            chip.setPadding(dpInt(8), dpInt(4), dpInt(8), dpInt(4))
             chip.background = GradientDrawable().apply {
-                cornerRadius = dp(9f)
+                cornerRadius = dp(8f)
                 setColor(palette.alpha(palette.text, 0.10f))
             }
             chip.isClickable = true
@@ -417,11 +422,12 @@ class QuickSettingsPanel(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            lp.rightMargin = dpInt(6)
+            lp.rightMargin = dpInt(5)
             row.addView(chip, lp)
             chips.add(chip)
         }
         refresh()
+        refreshable += { refresh() }
         val scroller = HorizontalScrollView(context)
         scroller.isHorizontalScrollBarEnabled = false
         scroller.addView(row)
@@ -442,16 +448,18 @@ class QuickSettingsPanel(
     ) {
         val head = LinearLayout(context)
         head.orientation = LinearLayout.HORIZONTAL
-        head.setPadding(0, dpInt(8), 0, 0)
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.setPadding(0, dpInt(5), 0, 0)
         val text = TextView(context)
         text.text = title
         text.setTextColor(palette.dim)
-        text.textSize = 11f
+        text.textSize = 10.5f
         head.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val value = TextView(context)
         value.text = format(get())
         value.setTextColor(palette.accent)
-        value.textSize = 11f
+        value.textSize = 10.5f
+        value.typeface = android.graphics.Typeface.MONOSPACE
         head.addView(value)
         body.addView(head)
 

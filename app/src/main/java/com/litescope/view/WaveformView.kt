@@ -50,6 +50,11 @@ class WaveformView(context: Context) : ScopeView(context, TOOL_ID) {
     private var lastX = 0f
     private var lastY = 0f
     private var dragLane = 0
+    private var lastHapticGainInt = Int.MIN_VALUE
+
+    private var cachedFreqFrame = -1L
+    private var cachedFreqRate = 0
+    private var cachedFreqHz = 0f
 
     private val scaleDetector = ScaleGestureDetector(
         context,
@@ -106,6 +111,10 @@ class WaveformView(context: Context) : ScopeView(context, TOOL_ID) {
                 lastX = event.x
                 lastY = event.y
                 dragLane = if (prefs.waveStereoMode == MODE_SPLIT && event.y < height / 2f) 0 else 1
+                lastHapticGainInt = Int.MIN_VALUE
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                dragging = false
             }
             MotionEvent.ACTION_MOVE -> {
                 if (dragging && !scaleDetector.isInProgress && event.pointerCount == 1) {
@@ -121,20 +130,35 @@ class WaveformView(context: Context) : ScopeView(context, TOOL_ID) {
                         invalidate()
                     } else if (abs(dy) > 0.5f) {
                         val deltaDb = -dy * 0.35f
+                        val newGain: Float
                         when {
                             prefs.waveLinkGain -> {
-                                val next = (prefs.waveGainDbL + deltaDb).coerceIn(-40f, 60f)
-                                prefs.waveGainDbL = next
-                                prefs.waveGainDbR = next
+                                newGain = (prefs.waveGainDbL + deltaDb).coerceIn(-40f, 60f)
+                                prefs.waveGainDbL = newGain
+                                prefs.waveGainDbR = newGain
                             }
-                            prefs.waveStereoMode == MODE_SPLIT && dragLane == 0 ->
-                                prefs.waveGainDbL = (prefs.waveGainDbL + deltaDb).coerceIn(-40f, 60f)
-                            prefs.waveStereoMode == MODE_SPLIT ->
-                                prefs.waveGainDbR = (prefs.waveGainDbR + deltaDb).coerceIn(-40f, 60f)
-                            else ->
-                                prefs.waveGainDbL = (prefs.waveGainDbL + deltaDb).coerceIn(-40f, 60f)
+                            prefs.waveStereoMode == MODE_SPLIT && dragLane == 0 -> {
+                                newGain = (prefs.waveGainDbL + deltaDb).coerceIn(-40f, 60f)
+                                prefs.waveGainDbL = newGain
+                            }
+                            prefs.waveStereoMode == MODE_SPLIT -> {
+                                newGain = (prefs.waveGainDbR + deltaDb).coerceIn(-40f, 60f)
+                                prefs.waveGainDbR = newGain
+                            }
+                            prefs.waveStereoMode == MODE_OVERLAY && prefs.waveSource == 2 -> {
+                                newGain = (prefs.waveGainDbR + deltaDb).coerceIn(-40f, 60f)
+                                prefs.waveGainDbR = newGain
+                            }
+                            else -> {
+                                newGain = (prefs.waveGainDbL + deltaDb).coerceIn(-40f, 60f)
+                                prefs.waveGainDbL = newGain
+                            }
                         }
-                        performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        val gainInt = newGain.toInt()
+                        if (gainInt != lastHapticGainInt) {
+                            lastHapticGainInt = gainInt
+                            performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        }
                         invalidate()
                     }
                 }
@@ -320,18 +344,22 @@ class WaveformView(context: Context) : ScopeView(context, TOOL_ID) {
         split: Boolean
     ) {
         if (prefs.waveTriggerMode == TRIGGER_FREE) return
-        val laneTop = top
-        val laneBottom = if (split) (top + bottom) / 2f else bottom
+        val trigSource = prefs.waveTriggerSource
+        val useBottomLane = split && trigSource == 2
+        val laneTop = if (useBottomLane) (top + bottom) / 2f else top
+        val laneBottom = if (split && !useBottomLane) (top + bottom) / 2f else bottom
         val midY = (laneTop + laneBottom) / 2f
         val halfH = (laneBottom - laneTop) / 2f * LANE_FILL
-        val y = midY - prefs.waveTriggerLevel * halfH
+        val gainDb = if (trigSource == 2) prefs.waveGainDbR else prefs.waveGainDbL
+        val scaledLevel = clampFs(prefs.waveTriggerLevel * gainFactor(gainDb))
+        val y = (midY - scaledLevel * halfH).coerceIn(laneTop + dp(2f), laneBottom - dp(2f))
         applyGridColors()
         canvas.drawLine(left, y, right, y, gridMajorPaint)
         label(
             canvas,
             String.format(java.util.Locale.US, "trig %+.2f", prefs.waveTriggerLevel),
             right - dp(4f),
-            y - dp(3f),
+            (y - dp(3f)).coerceAtLeast(laneTop + dp(10f)),
             palette.dim,
             Paint.Align.RIGHT
         )
@@ -371,15 +399,26 @@ class WaveformView(context: Context) : ScopeView(context, TOOL_ID) {
             val laneSpecs = if (split) listOf(specs[lane]) else specs
             for (spec in laneSpecs) {
                 val gain = gainFactor(if (spec.channel == 1) prefs.waveGainDbR else prefs.waveGainDbL)
-                val dc = envelopeDc(columns, spec.index) * spec.scale
+                val dc = if (prefs.waveAcCoupling) envelopeDc(columns, spec.index) * spec.scale else 0f
                 tracePath.reset()
+                var prevMinY = 0f
+                var prevMaxY = 0f
                 for (c in 0 until columns) {
                     val base = c * AudioBus.COLUMNS_STRIDE
                     val mn = (envelope[base + spec.index] * spec.scale - dc) * gain
                     val mx = (envelope[base + spec.index + 1] * spec.scale - dc) * gain
                     val x = left + c * step
-                    tracePath.moveTo(x, midY - clampFs(mn) * halfH)
-                    tracePath.lineTo(x, midY - clampFs(mx) * halfH)
+                    var yTop = midY - clampFs(mx) * halfH
+                    var yBot = midY - clampFs(mn) * halfH
+                    if (c > 0) {
+                        // Connect steep transitions so fast edges never show vertical gaps.
+                        if (yBot < prevMinY) yBot = prevMinY
+                        if (yTop > prevMaxY) yTop = prevMaxY
+                    }
+                    prevMinY = yTop
+                    prevMaxY = yBot
+                    tracePath.moveTo(x, yBot)
+                    tracePath.lineTo(x, if (yTop == yBot) yTop - 0.5f else yTop)
                 }
                 val color = if (spec.channel == 1) p.accentAlt else p.accent
                 if (laneSpecs.size > 1 && spec.channel == 1) {
@@ -513,7 +552,7 @@ class WaveformView(context: Context) : ScopeView(context, TOOL_ID) {
         }
         val rms = when {
             prefs.waveStereoMode == MODE_SPLIT -> max(levels.rmsL, levels.rmsR)
-            prefs.waveStereoMode == MODE_SUM -> min(1.5f, levels.rmsL + levels.rmsR)
+            prefs.waveStereoMode == MODE_SUM -> levels.sumRms
             else -> when (prefs.waveSource) {
                 1 -> levels.rmsL
                 2 -> levels.rmsR
@@ -529,18 +568,27 @@ class WaveformView(context: Context) : ScopeView(context, TOOL_ID) {
             20f * kotlin.math.log10(max(rms, 1e-6f)),
             20f * kotlin.math.log10(max(max(levels.peakL, levels.peakR), 1e-6f))
         )
-        label(canvas, text, left + dp(4f), top + dp(11f), p.dim)
+        // Offset past the top-left channel tag ("L / R", "SIDE", "L") so the two never overlap.
+        val measureX = left + dp(38f)
+        if (measureX + labelWidth(text) < right - (if (frozen) dp(46f) else dp(4f))) {
+            label(canvas, text, measureX, top + dp(11f), p.dim)
+        } else {
+            label(canvas, text, left + dp(4f), top + dp(23f), p.dim)
+        }
     }
 
     private fun vppFromEnvelope(columns: Int, index: Int, scale: Float): Float {
-        if (envelope.size < columns * AudioBus.COLUMNS_STRIDE) return 0f
-        var vpp = 0f
+        if (envelope.size < columns * AudioBus.COLUMNS_STRIDE || columns <= 0) return 0f
+        var minV = Float.MAX_VALUE
+        var maxV = -Float.MAX_VALUE
         for (c in 0 until columns) {
             val base = c * AudioBus.COLUMNS_STRIDE
-            val d = (envelope[base + index + 1] - envelope[base + index]) * scale
-            if (d > vpp) vpp = d
+            val lo = envelope[base + index]
+            val hi = envelope[base + index + 1]
+            if (lo < minV) minV = lo
+            if (hi > maxV) maxV = hi
         }
-        return vpp
+        return ((maxV - minV) * scale).coerceAtLeast(0f)
     }
 
     private fun vppFromRaw(frames: Int, index: Int, scale: Float): Float {
@@ -556,24 +604,57 @@ class WaveformView(context: Context) : ScopeView(context, TOOL_ID) {
     }
 
     private fun estimateFrequency(newest: Long, rate: Int): Float {
+        if (newest == cachedFreqFrame && rate == cachedFreqRate) return cachedFreqHz
+        cachedFreqFrame = newest
+        cachedFreqRate = rate
         val count = min(FREQ_WINDOW.toLong(), newest).toInt()
-        if (count < 64) return 0f
+        if (count < 64) {
+            cachedFreqHz = 0f
+            return 0f
+        }
         if (freqBuf.size < count * 2) freqBuf = FloatArray(count * 2)
         val buf = freqBuf
         val got = hub.bus.copyStereo(buf, newest - count, count)
-        if (got < 64) return 0f
+        if (got < 64) {
+            cachedFreqHz = 0f
+            return 0f
+        }
         var mean = 0f
         for (i in 0 until got) mean += (buf[i * 2] + buf[i * 2 + 1]) * 0.5f
         mean /= got
-        var crossings = 0
-        var last = (buf[0] + buf[1]) * 0.5f - mean
-        for (i in 1 until got) {
-            val v = (buf[i * 2] + buf[i * 2 + 1]) * 0.5f - mean
-            if (last < 0f && v >= 0f) crossings++
-            last = v
+        var peak = 0f
+        for (i in 0 until got) {
+            val a = abs((buf[i * 2] + buf[i * 2 + 1]) * 0.5f - mean)
+            if (a > peak) peak = a
         }
-        if (crossings < 2) return 0f
-        return crossings.toFloat() * rate / got
+        // Reject silence / noise floor so hiss doesn't print bogus frequencies.
+        if (peak < 2e-3f) {
+            cachedFreqHz = 0f
+            return 0f
+        }
+        val hyst = peak * 0.08f
+        var armed = false
+        var crossings = 0
+        var firstCross = -1
+        var lastCross = -1
+        for (i in 0 until got) {
+            val v = (buf[i * 2] + buf[i * 2 + 1]) * 0.5f - mean
+            if (!armed && v < -hyst) {
+                armed = true
+            } else if (armed && v >= hyst) {
+                armed = false
+                if (firstCross < 0) firstCross = i
+                lastCross = i
+                crossings++
+            }
+        }
+        val hz = if (crossings >= 2 && lastCross > firstCross) {
+            (crossings - 1).toFloat() * rate / (lastCross - firstCross)
+        } else {
+            0f
+        }
+        cachedFreqHz = hz
+        return hz
     }
 
     // ------------------------------------------------------------------ window / trigger
@@ -585,10 +666,16 @@ class WaveformView(context: Context) : ScopeView(context, TOOL_ID) {
             start = newest - sweep - panFrames
         } else {
             val lock = findTrigger(newest, oldest, sweep)
-            if (lock >= 0) triggerLock = lock
-            start = if (triggerLock >= 0) triggerLock - sweep / 5 else newest - sweep
-            if (mode == TRIGGER_NORMAL && triggerLock >= 0) {
-                return start.coerceAtLeast(oldest)
+            if (lock >= 0) {
+                triggerLock = lock
+                start = lock - sweep / 5
+            } else if (mode == TRIGGER_NORMAL && triggerLock >= oldest) {
+                start = (triggerLock - sweep / 5).coerceAtLeast(oldest)
+                return start
+            } else {
+                // Auto mode (or expired normal lock): fall back to live edge instead of stale buffer.
+                triggerLock = -1L
+                start = newest - sweep - panFrames
             }
         }
         if (start + sweep > newest) start = newest - sweep

@@ -148,7 +148,7 @@ AudioCaptureEngine ──► AudioBus (lock-free-ish stereo ring, 6 s)
         │                     └──► SpectrumAnalyzer thread
         │                              │  down-mix → FIR decimation → windowed FFT → dBFS
         │                              ├──► SpectrumView   (AtomicReference<SpectrumFrame>)
-        │                              └──► WaterfallBuffer (circular row bitmap)
+        │                              └──► WaterfallBuffer (timestamped immutable dB rows)
         │
         ├──► WavRecorder  (queued PCM16 → Music/LiteScope, MediaStore)
         └──► OverlayManager ──► ToolWindow × N (TYPE_APPLICATION_OVERLAY)
@@ -163,11 +163,12 @@ Design notes worth knowing:
 * **Analysis sample rate is decimated, not faked.** Selecting 16 kHz analysis rate runs the capture
   through a 63-tap windowed-sinc FIR and drops samples, so the spectrum axis is honest and no
   aliasing folds back into the display.
-* **Waterfall memory is bounded.** The row bitmap is capped at a 4 MP budget; if the requested
-  history needs more rows than that, the row rate drops instead of the history length shrinking.
-* **Orientation without copies.** The waterfall bitmap is written so that increasing `y` is
-  increasing time; rendering draws one wrapped block and mirrors it vertically for
-  "newest on top" instead of copying rows.
+* **Waterfall memory is bounded.** Raw dB history is capped at four million float values; if the
+  requested history needs more rows, the time-bucket rate drops instead of shrinking the duration.
+  Immutable row snapshots keep analysis writes separate from each view's screen bitmap.
+* **Peak-preserving history.** Every FFT contributes to a fixed audio-time bucket, retaining short
+  transients. Waterfall bins are unaveraged and untilted; spectrum smoothing cannot smear them.
+  Startup and missing audio remain empty rather than stretching existing rows to fill the plot.
 
 ### Design notes
 
@@ -184,9 +185,10 @@ Design notes worth knowing:
   uncorrelated, -1 out of phase). Three channel layouts are available (split L/R, combined L+R, both)
   and the whole thing degrades gracefully: a 74 dp-wide window still shows slim bars, clip rectangles
   and levels.
-* **Waterfall.** The history bitmap stores linear frequency bins, but it is *drawn* column by column
-  through the live axis mapping, so on a logarithmic (or blended) axis the spectrogram lines up with
-  the frequency labels instead of being stretched linearly.
+* **Waterfall.** Each physical screen column maps through the live frequency axis. Downsampling
+  preserves bin peaks before colour mapping; magnification interpolates levels between bin centres.
+  Linear, logarithmic and blended axes share the same mapping as the grid. Palette and dB-range
+  changes recolour the entire retained history, not just newly arriving rows.
 * **Notification.** Copied from the sketch in `ideas/`: the system header supplies the app icon and
   name, and the custom content is a rounded black card holding the five circular tool toggles
   (accent-filled when on), then a row with the record circle, the monospace `m:ss.d` timer and the
@@ -199,9 +201,10 @@ Design notes worth knowing:
 * **Cursors.** A cursor drag owns its whole gesture, so panning can never steal the marker while
   the axis is zoomed in. Each cursor (and the peak readout) can print the equivalent musical note,
   with the A4 reference configurable from 400-480 Hz (440 Hz by default).
-* **Waterfall timing.** The analyser cannot always deliver the requested rows per second, so the hub
-  measures the achieved rate and the waterfall uses it: the displayed history stays the number of
-  seconds you asked for instead of silently stretching.
+* **Waterfall timing.** FFT-window timestamps come from absolute captured sample positions, not
+  processing wall time. Fixed-duration buckets remove frame-rate-estimate breathing and preserve
+  the requested seconds under processing jitter. Hold suspends the history clock; resume continues
+  it. Display-only settings no longer reset the analyser or replay buffered audio.
 * **Theme.** Eight accents x eight background colours, applied to the scopes, the settings page and
   the notification. The accent is applied as a Material theme overlay, so the Android 14 style
   switches, buttons and ripples follow it natively. A choice of backdrop (plain / dot matrix /

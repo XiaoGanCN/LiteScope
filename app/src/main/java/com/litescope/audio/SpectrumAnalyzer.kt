@@ -28,17 +28,43 @@ class SpectrumAnalyzer(private val hub: ScopeHub) : Thread("LiteScope-FFT") {
 
     private val levelMeter = LevelMeter()
 
-    private var cfgGeneration = -1
-    private var cfgCaptureRate = 0
+    /** Only changes to the sample pipeline invalidate queued audio and FFT state. */
+    private data class DspConfig(
+        val captureRate: Int,
+        val captureGeneration: Long,
+        val divisor: Int,
+        val fftSize: Int,
+        val windowType: WindowType,
+        val overlap: Int,
+        val channel: Int
+    )
+
+    private var config: DspConfig? = null
+
+    private fun currentConfig(): DspConfig {
+        val prefs = hub.prefs
+        val rate = hub.bus.sampleRate
+        val requestedDivisor = prefs.analysisDivisor.coerceAtLeast(1)
+        return DspConfig(
+            captureRate = rate,
+            captureGeneration = hub.bus.captureGeneration,
+            divisor = if (rate % requestedDivisor == 0) requestedDivisor else 1,
+            fftSize = prefs.fftSize,
+            windowType = WindowType.fromName(prefs.windowType),
+            overlap = prefs.fftOverlap,
+            channel = prefs.spectrumChannel
+        )
+    }
 
     private var fftSize = 2048
     private var fft = Fft(2048)
     private var window = FloatArray(2048)
-    private var normFactor = 1024f
+    private var invNormFactor = 1f / 1024f
     private var re = FloatArray(2048)
     private var im = FloatArray(2048)
     private var mag = FloatArray(1024)
     private var averaged = FloatArray(1024)
+    private var tiltOctaves = FloatArray(1024)
     private var firstFrame = true
 
     private var div = 1
@@ -52,6 +78,10 @@ class SpectrumAnalyzer(private val hub: ScopeHub) : Thread("LiteScope-FFT") {
     private var decimated = FloatArray(4096)
     private var fifo = FloatArray(8192)
     private var fifoLen = 0
+    // Analysis samples still to skip when a hop extends beyond buffered audio.
+    private var pendingSkip = 0
+    // Exclusive capture-sample position represented by the first analysis sample in the FIFO.
+    private var fifoFirstSampleEnd = 0L
 
     private var cursor = -1L
     private var seq = 0L
@@ -70,15 +100,20 @@ class SpectrumAnalyzer(private val hub: ScopeHub) : Thread("LiteScope-FFT") {
                 sleepQuietly(50)
                 continue
             }
-            if (prefs.generation != cfgGeneration || bus.sampleRate != cfgCaptureRate) {
-                reconfigure()
+            val nextConfig = currentConfig()
+            if (nextConfig != config) reconfigure(nextConfig)
+            // A ring overrun or capture restart is a discontinuity, not an adjacent FFT window.
+            if (cursor < bus.oldestFrame || cursor > bus.totalFrames) {
+                resetStream()
             }
-            if (cursor < 0 || cursor < bus.oldestFrame) cursor = bus.oldestFrame
             if (!bus.awaitFrames(cursor, hopIn, WAIT_MS)) {
                 if (!running) break
                 if (bus.stopped) sleepQuietly(80)
                 continue
             }
+            // Configuration can change while awaitFrames releases the bus lock. Do not interpret
+            // a new capture epoch (or obsolete DSP settings) with the previous pipeline state.
+            if (currentConfig() != config || cursor < bus.oldestFrame) continue
             val got = bus.copyStereo(block, cursor, hopIn)
             if (got <= 0) {
                 sleepQuietly(10)
@@ -87,74 +122,76 @@ class SpectrumAnalyzer(private val hub: ScopeHub) : Thread("LiteScope-FFT") {
             cursor += got
             hub.publishLevels(levelMeter.process(block, got, prefs.meterHoldMs))
 
-            val monoCount = downmix(block, got, prefs.spectrumChannel, mono)
+            val monoCount = downmix(block, got, nextConfig.channel, mono)
             val decCount = if (decimator != null) {
                 decimator!!.process(mono, monoCount, decimated)
             } else {
                 System.arraycopy(mono, 0, decimated, 0, monoCount)
                 monoCount
             }
-            appendFifo(decimated, decCount)
-            while (fifoLen >= fftSize) {
-                publishFrame(prefs.spectrumAveraging, prefs.spectrumTilt, prefs.tiltDbPerOctave)
-                val drop = min(hopOut, fifoLen)
-                System.arraycopy(fifo, drop, fifo, 0, fifoLen - drop)
-                fifoLen -= drop
-            }
+            consumeAnalysis(decimated, decCount)
         }
     }
 
-    private fun reconfigure() {
-        val prefs = hub.prefs
+    private fun reconfigure(nextConfig: DspConfig) {
         val bus = hub.bus
-        cfgGeneration = prefs.generation
-        cfgCaptureRate = bus.sampleRate
+        config = nextConfig
 
-        fftSize = prefs.fftSize
+        fftSize = nextConfig.fftSize
         fft = Fft(fftSize)
-        val windowType = WindowType.fromName(prefs.windowType)
+        val windowType = nextConfig.windowType
         window = Windows.coefficients(windowType, fftSize)
-        normFactor = (fftSize / 2f) * Windows.coherentGain(windowType)
+        invNormFactor = 1f / ((fftSize / 2f) * Windows.coherentGain(windowType))
+        val bins = fftSize / 2
         re = FloatArray(fftSize)
         im = FloatArray(fftSize)
-        mag = FloatArray(fftSize / 2)
-        averaged = FloatArray(fftSize / 2)
+        mag = FloatArray(bins)
+        averaged = FloatArray(bins)
         firstFrame = true
 
-        val captureRate = bus.sampleRate.coerceAtLeast(8000)
-        var d = prefs.analysisDivisor.coerceAtLeast(1)
-        if (captureRate % d != 0) d = 1
-        if (d != div) decimator = null
+        val captureRate = nextConfig.captureRate
+        val d = nextConfig.divisor
         div = d
-        if (d > 1 && decimator == null) decimator = FirDecimator(d)
+        decimator = if (d > 1) FirDecimator(d) else null
         analysisRate = captureRate / d
 
-        val overlapHop = when (prefs.fftOverlap) {
+        val binHz = analysisRate.toFloat() / fftSize
+        tiltOctaves = FloatArray(bins) { k ->
+            val f = max(k * binHz, 20f)
+            log2(f / 1000f)
+        }
+
+        val overlapHop = when (nextConfig.overlap) {
             0 -> fftSize
             1 -> fftSize / 2
             else -> fftSize / 4
         }.coerceAtLeast(1)
-        val minHop = (analysisRate / MAX_FRAMES_PER_SECOND).coerceAtLeast(1)
-        var outHop = max(overlapHop, minHop)
-        var inHop = ((outHop + d - 1) / d) * d
+        val minHop = ((analysisRate + MAX_FRAMES_PER_SECOND - 1) / MAX_FRAMES_PER_SECOND)
+            .coerceAtLeast(1)
+        hopOut = max(overlapHop, minHop)
 
-        // Never ask for more frames than half the ring holds.
-        val ringCap = if (bus.capacity > 0) bus.capacity else fftSize * 2 * d
-        val maxIn = (ringCap / 2).coerceAtLeast(d)
-        if (inHop > maxIn) {
-            inHop = (maxIn / d) * d
-            if (inHop < d) inHop = d
-            outHop = inHop / d
-        }
-        hopIn = inHop
-        hopOut = max(1, outHop)
+        // A hop is measured in analysis samples: each consumes d capture samples. Bound read
+        // chunks independently; a small ring must not silently increase the FFT publication rate.
+        val maxIn = (bus.capacity / 2).coerceAtLeast(d)
+        hopIn = min(hopOut.toLong() * d, maxIn.toLong()).toInt()
+        hopIn = ((hopIn / d) * d).coerceAtLeast(d)
 
         block = FloatArray(hopIn * 2)
         mono = FloatArray(hopIn)
         decimated = FloatArray(hopIn / div + 2)
-        fifo = FloatArray(fftSize + hopOut + 8)
+        fifo = FloatArray(fftSize + hopIn / div + 8)
+        resetStream()
+    }
+
+    private fun resetStream() {
+        val bus = hub.bus
         fifoLen = 0
-        cursor = bus.oldestFrame
+        pendingSkip = 0
+        firstFrame = true
+        decimator?.reset()
+        // Start with only the newest complete window, never replay the stored ring history.
+        cursor = max(bus.oldestFrame, bus.totalFrames - fftSize.toLong() * div)
+        fifoFirstSampleEnd = cursor + div
     }
 
     private fun downmix(buf: FloatArray, frames: Int, mode: Int, out: FloatArray): Int {
@@ -176,13 +213,28 @@ class SpectrumAnalyzer(private val hub: ScopeHub) : Thread("LiteScope-FFT") {
         return frames
     }
 
+    private fun consumeAnalysis(src: FloatArray, count: Int) {
+        appendFifo(src, count)
+        val prefs = hub.prefs
+        while (fifoLen >= fftSize) {
+            publishFrame(prefs.spectrumAveraging, prefs.spectrumTilt, prefs.tiltDbPerOctave)
+            val drop = min(hopOut, fifoLen)
+            System.arraycopy(fifo, drop, fifo, 0, fifoLen - drop)
+            fifoLen -= drop
+            fifoFirstSampleEnd += drop.toLong() * div
+            pendingSkip = hopOut - drop
+        }
+    }
+
     private fun appendFifo(src: FloatArray, count: Int) {
         if (count <= 0) return
-        var n = count
-        val space = fifo.size - fifoLen
-        if (n > space) n = space
+        val skip = min(pendingSkip, count)
+        pendingSkip -= skip
+        fifoFirstSampleEnd += skip.toLong() * div
+        val n = count - skip
         if (n <= 0) return
-        System.arraycopy(src, 0, fifo, fifoLen, n)
+        check(n <= fifo.size - fifoLen) { "FFT FIFO overflow" }
+        System.arraycopy(src, skip, fifo, fifoLen, n)
         fifoLen += n
     }
 
@@ -197,16 +249,21 @@ class SpectrumAnalyzer(private val hub: ScopeHub) : Thread("LiteScope-FFT") {
         val bins = fftSize / 2
         val binHz = analysisRate.toFloat() / fftSize
         val s = averaging.coerceIn(0f, 0.95f)
+        val oneMinusS = 1f - s
+        val invNorm = invNormFactor
+        val octaves = tiltOctaves
         var peakDb = -200f
         var peakBin = 0
+        val waterfallDb = FloatArray(bins)
+        val isFirst = firstFrame
         for (k in 0 until bins) {
-            val amp = mag[k] / normFactor
-            var db = 20f * log10(max(amp, 1e-9f))
+            val amp = mag[k] * invNorm
+            var db = 20f * log10(if (amp > 1e-9f) amp else 1e-9f)
+            waterfallDb[k] = db
             if (tilt) {
-                val f = max(k * binHz, 20f)
-                db += tiltSlope * log2(f / 1000f)
+                db += tiltSlope * octaves[k]
             }
-            val v = if (firstFrame) db else averaged[k] * s + db * (1f - s)
+            val v = if (isFirst) db else averaged[k] * s + db * oneMinusS
             averaged[k] = v
             if (v > peakDb) {
                 peakDb = v
@@ -235,7 +292,11 @@ class SpectrumAnalyzer(private val hub: ScopeHub) : Thread("LiteScope-FFT") {
                 binHz = binHz,
                 peakHz = peakHz,
                 peakDb = peakDb,
-                seq = seq++
+                seq = seq++,
+                timeSeconds = (fifoFirstSampleEnd + (fftSize - 1L) * div).toDouble() /
+                    config!!.captureRate,
+                waterfallDb = waterfallDb,
+                hopSeconds = hopOut.toDouble() / analysisRate
             )
         )
     }

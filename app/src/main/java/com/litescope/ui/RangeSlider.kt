@@ -86,14 +86,14 @@ class RangeSlider(context: Context, attrs: AttributeSet? = null) : View(context,
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val density = resources.displayMetrics.density
-        val h = (56 * density).toInt()
+        val h = (44 * density).toInt()
         setMeasuredDimension(w, resolveSize(h, heightMeasureSpec))
     }
 
     private fun trackLeft(): Float = paddingLeft + thumbRadius()
     private fun trackRight(): Float = width - paddingRight - thumbRadius()
-    private fun thumbRadius(): Float = 11f * resources.displayMetrics.density
-    private fun trackY(): Float = height - 16f * resources.displayMetrics.density
+    private fun thumbRadius(): Float = 9.5f * resources.displayMetrics.density
+    private fun trackY(): Float = height - 13f * resources.displayMetrics.density
 
     private fun valueToX(value: Float): Float {
         val t = ((value - minValue) / (maxValue - minValue)).coerceIn(0f, 1f)
@@ -120,16 +120,28 @@ class RangeSlider(context: Context, attrs: AttributeSet? = null) : View(context,
         val xLow = valueToX(lowValue)
         val xHigh = valueToX(highValue)
         spanPaint.color = p.alpha(p.accent, 0.85f)
-        canvas.drawRoundRect(RectF(xLow, y - 2f * d, xHigh, y + 2f * d), 2f * d, 2f * d, spanPaint)
+        thumb.set(xLow, y - 2f * d, xHigh, y + 2f * d)
+        canvas.drawRoundRect(thumb, 2f * d, 2f * d, spanPaint)
 
-        for ((value, x) in listOf(lowValue to xLow, highValue to xHigh)) {
-            thumbPaint.color = p.accent
-            canvas.drawCircle(x, y, r, thumbPaint)
-            thumbPaint.color = p.bg
-            canvas.drawCircle(x, y, r * 0.42f, thumbPaint)
-            labelPaint.color = p.text
-            canvas.drawText(fmt(value), x, y - r - 5f * d, labelPaint)
-        }
+        drawThumb(canvas, p, lowValue, xLow, y, r, d)
+        drawThumb(canvas, p, highValue, xHigh, y, r, d)
+    }
+
+    private fun drawThumb(
+        canvas: Canvas,
+        p: Palette,
+        value: Float,
+        x: Float,
+        y: Float,
+        r: Float,
+        d: Float
+    ) {
+        thumbPaint.color = p.accent
+        canvas.drawCircle(x, y, r, thumbPaint)
+        thumbPaint.color = p.bg
+        canvas.drawCircle(x, y, r * 0.42f, thumbPaint)
+        labelPaint.color = p.text
+        canvas.drawText(fmt(value), x, y - r - 5f * d, labelPaint)
     }
 
     private fun fmt(value: Float): String =

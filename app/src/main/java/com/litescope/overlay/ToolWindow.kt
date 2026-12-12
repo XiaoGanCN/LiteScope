@@ -74,6 +74,9 @@ class ToolWindow(
     private val titleView: TextView
     private val lockButton: ImageView
     private val linkButton: ImageView?
+    private val resetButton: ImageView
+    private val settingsButton: ImageView
+    private val closeButton: ImageView
 
     private var compact = false
     private var popup: PopupWindow? = null
@@ -93,10 +96,10 @@ class ToolWindow(
         titleView.maxLines = 1
         titleView.ellipsize = TextUtils.TruncateAt.END
         titleView.gravity = Gravity.CENTER_VERTICAL or Gravity.START
-        titleView.textSize = 11.5f
-        titleView.setPadding(dpInt(9), 0, dpInt(6), 0)
+        titleView.textSize = 10.5f
+        titleView.setPadding(dpInt(8), 0, dpInt(4), 0)
         titleView.isClickable = false
-        chrome.addView(titleView, LinearLayout.LayoutParams(0, dpInt(30), 1f))
+        chrome.addView(titleView, LinearLayout.LayoutParams(0, dpInt(CHROME_HEIGHT_DP), 1f))
 
         lockButton = iconButton(R.drawable.ic_lock_open) { prefs.setToolLocked(tool, true) }
         linkButton = if (supportsLink()) {
@@ -104,28 +107,28 @@ class ToolWindow(
         } else {
             null
         }
+        resetButton = iconButton(R.drawable.ic_refresh) { (content as? ScopeView)?.resetView() }
+        settingsButton = iconButton(R.drawable.ic_settings) { openQuickSettings() }
+        closeButton = iconButton(R.drawable.ic_close) { onClose(tool) }
 
         inlineActions = LinearLayout(context)
         inlineActions.orientation = LinearLayout.HORIZONTAL
         inlineActions.gravity = Gravity.CENTER_VERTICAL
         inlineActions.addView(lockButton, iconParams())
         linkButton?.let { inlineActions.addView(it, iconParams()) }
-        inlineActions.addView(
-            iconButton(R.drawable.ic_refresh) { (content as? ScopeView)?.resetView() },
-            iconParams()
-        )
-        inlineActions.addView(iconButton(R.drawable.ic_settings) { openQuickSettings() }, iconParams())
-        inlineActions.addView(iconButton(R.drawable.ic_close) { onClose(tool) }, iconParams())
+        inlineActions.addView(resetButton, iconParams())
+        inlineActions.addView(settingsButton, iconParams())
+        inlineActions.addView(closeButton, iconParams())
         chrome.addView(
             inlineActions,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dpInt(30))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dpInt(CHROME_HEIGHT_DP))
         )
 
         moreButton = iconButton(R.drawable.ic_more_horiz) { showActionPopup() }
         moreButton.visibility = View.GONE
         chrome.addView(moreButton, iconParams())
 
-        column.addView(chrome, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpInt(30)))
+        column.addView(chrome, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dpInt(CHROME_HEIGHT_DP)))
         column.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         root = RootView(context, column)
@@ -153,7 +156,7 @@ class ToolWindow(
     private fun showActionPopup() {
         dismissPopup()
         val p = ScopeTheme.palette(prefs)
-        val dim = ContextCompat.getColor(context, R.color.text_dim)
+        val dim = p.dim
         val row = LinearLayout(context)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
@@ -240,25 +243,29 @@ class ToolWindow(
         val view = ImageView(context)
         view.setImageResource(iconRes)
         view.scaleType = ImageView.ScaleType.CENTER_INSIDE
-        view.setPadding(dpInt(6), dpInt(5), dpInt(6), dpInt(5))
+        view.setPadding(dpInt(5), dpInt(4), dpInt(5), dpInt(4))
         view.isClickable = true
         view.setOnClickListener { action() }
         return view
     }
 
     private fun iconParams(): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(dpInt(32), dpInt(30))
+        LinearLayout.LayoutParams(dpInt(28), dpInt(CHROME_HEIGHT_DP))
 
     private fun popupParams(): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(dpInt(42), dpInt(40))
+        LinearLayout.LayoutParams(dpInt(38), dpInt(36))
 
     /** Updates icon tints, lock state, compact/inline mode and window alpha. */
     fun applyPrefs() {
         val locked = prefs.toolLocked(tool)
         val p = ScopeTheme.palette(prefs)
-        val dim = ContextCompat.getColor(context, R.color.text_dim)
+        val dim = p.dim
         lockButton.setImageResource(if (locked) R.drawable.ic_lock else R.drawable.ic_lock_open)
         lockButton.setColorFilter(if (locked) p.accent else dim)
+        resetButton.setColorFilter(dim)
+        settingsButton.setColorFilter(dim)
+        closeButton.setColorFilter(dim)
+        moreButton.setColorFilter(dim)
 
         if (linkButton != null) {
             val linked = prefs.linkZoom
@@ -277,9 +284,15 @@ class ToolWindow(
             // so the traces, cursors and readouts keep full contrast.
             params.alpha = 1f
             val flags = baseFlags()
-            params.flags = if (locked) flags or FLAG_NOT_TOUCHABLE else flags
+            val nextFlags = if (locked) flags or FLAG_NOT_TOUCHABLE else flags
+            val flagsChanged = params.flags != nextFlags
+            params.flags = nextFlags
             titleView.text = if (locked) "${tool.title} · locked" else tool.title
+            if (flagsChanged && root.isAttachedToWindow) {
+                pushLayout()
+            }
         }
+        root.refreshBorderColor()
         applyChromeMode()
     }
 
@@ -412,15 +425,17 @@ class ToolWindow(
             setCompact(r - l < dpInt(COMPACT_WIDTH_DP))
         }
 
+        fun refreshBorderColor() {
+            val p = ScopeTheme.palette(prefs)
+            borderPaint.color = if (highlight) p.accent else ContextCompat.getColor(context, R.color.stroke)
+            invalidate()
+        }
+
         private fun setSnapHighlight(value: Boolean) {
             if (highlight != value) {
                 highlight = value
-                borderPaint.color = ContextCompat.getColor(
-                    context,
-                    if (value) R.color.accent else R.color.stroke
-                )
+                refreshBorderColor()
                 performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                invalidate()
             }
         }
 
@@ -605,8 +620,11 @@ class ToolWindow(
         /** Window corner radius, matched by the root outline. */
         const val WINDOW_RADIUS_DP = 12f
 
+        /** Slimmer title bar so floating windows maximize scope area. */
+        private const val CHROME_HEIGHT_DP = 26
+
         /** Below this width the title bar collapses to a single pop-out button. */
-        private const val COMPACT_WIDTH_DP = 250
+        private const val COMPACT_WIDTH_DP = 220
 
         /** Glow profile of the window outline (width in dp, alpha 0..255). */
         private val GLOW_WIDTHS = floatArrayOf(7f, 4.5f)

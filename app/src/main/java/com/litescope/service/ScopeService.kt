@@ -62,13 +62,33 @@ class ScopeService : Service(), AudioCaptureEngine.Listener, Prefs.Listener {
         }
     }
 
-    override fun onBind(intent: Intent?): IBinder = binder
+    private val restartCaptureRunnable = Runnable {
+        val proj = projection ?: return@Runnable
+        if (hub.generator.isRunning) return@Runnable
+        val captureEngine = AudioCaptureEngine(this, hub.bus)
+        captureEngine.setListener(this)
+        engine = captureEngine
+        capturing = captureEngine.start(proj, hub.prefs.captureRate)
+        if (!capturing) {
+            setStatus("Playback capture unavailable — check the microphone permission")
+        }
+        overlays.syncVisibility()
+        refreshNotification()
+    }
+
+    override fun onBind(intent: Intent?): IBinder {
+        overlays.attach()
+        return binder
+    }
 
     override fun onCreate() {
         super.onCreate()
         hub = ScopeHub.get(this)
         overlays = OverlayManager(this, hub)
-        overlays.onVisibilityChanged = { refreshNotification() }
+        overlays.onVisibilityChanged = {
+            refreshNotification()
+            ScopeTileService.requestSync(this)
+        }
         overlays.attach()
         hub.prefs.addListener(this)
         NotificationFactory.createChannel(this)
@@ -196,18 +216,22 @@ class ScopeService : Service(), AudioCaptureEngine.Listener, Prefs.Listener {
             // The user prefers the built-in generator: drop the capture stream, keep the projection.
             setTestSignal(true)
         }
+        overlays.attach()
         overlays.syncVisibility()
         refreshNotification()
+        ScopeTileService.requestSync(this)
     }
 
     private fun stopCapture(reason: String) {
+        handler.removeCallbacks(restartCaptureRunnable)
         capturing = false
         hub.generator.stop()
         engine?.stop(reason)
         engine = null
         if (hub.recorder.isRecording) {
             val uri = hub.recorder.stop()
-            if (uri != null) toast("Recording saved: $uri")
+            val saved = uri?.toString() ?: hub.recorder.outputPath
+            if (saved != null) toast("Recording saved: $saved")
         }
         handler.removeCallbacks(recordTicker)
         hub.prefs.testSignal = false
@@ -228,6 +252,7 @@ class ScopeService : Service(), AudioCaptureEngine.Listener, Prefs.Listener {
         projection = null
         hub.stopAnalysis()
         hub.status.set(CaptureStatus(active = false, message = "Idle ($reason)"))
+        ScopeTileService.requestSync(this)
     }
 
     private fun shutdown() {
@@ -249,12 +274,14 @@ class ScopeService : Service(), AudioCaptureEngine.Listener, Prefs.Listener {
         return if (hub.recorder.isRecording) {
             val uri = hub.recorder.stop()
             handler.removeCallbacks(recordTicker)
-            toast(if (uri != null) "Saved recording: $uri" else "Recording failed")
+            val saved = uri?.toString() ?: hub.recorder.outputPath
+            toast(if (saved != null) "Saved recording: $saved" else "Recording failed")
             refreshNotification()
             false
         } else {
             val rate = if (hub.bus.sampleRate > 0) hub.bus.sampleRate else 48000
-            val ok = hub.recorder.start(rate, 2)
+            val ch = engine?.channels?.coerceIn(1, 2) ?: hub.bus.channelCount.coerceIn(1, 2)
+            val ok = hub.recorder.start(rate, ch)
             if (ok) {
                 handler.postDelayed(recordTicker, 1000L)
                 toast("Recording to Music/LiteScope")
@@ -414,6 +441,7 @@ class ScopeService : Service(), AudioCaptureEngine.Listener, Prefs.Listener {
                 )
             )
         }
+        overlays.attach()
         overlays.syncVisibility()
         refreshNotification()
         return enabled
@@ -447,29 +475,40 @@ class ScopeService : Service(), AudioCaptureEngine.Listener, Prefs.Listener {
             // The record has to be rebuilt for a new sample rate; everything else applies live.
             restartCaptureForRateChange()
         }
+        if (keys.contains("analysis_div")) {
+            val cur = hub.status.get()
+            if (cur.sampleRate > 0) {
+                hub.status.set(
+                    CaptureStatus(
+                        active = cur.active,
+                        sampleRate = cur.sampleRate,
+                        channels = cur.channels,
+                        analysisRate = hub.prefs.analysisRate(cur.sampleRate),
+                        projectionGranted = cur.projectionGranted,
+                        testSignal = cur.testSignal,
+                        message = cur.message
+                    )
+                )
+            }
+        }
+        if (keys.contains("accent_theme") || keys.contains("scope_bg")) {
+            refreshNotification()
+        }
     }
 
     /** Rebuilds the AudioRecord when the requested capture rate changes, keeping the projection. */
     private fun restartCaptureForRateChange() {
-        val active = projection ?: return
+        if (projection == null) return
         if (hub.generator.isRunning) return
+        handler.removeCallbacks(restartCaptureRunnable)
         capturing = false
         engine?.stop("sample rate change")
         engine = null
-        setStatus("Restarting capture at ${hub.prefs.captureRate / 1000f} kHz…")
+        val requested = hub.prefs.captureRate
+        val rateLabel = if (requested == Prefs.RATE_AUTO) "auto" else "${requested / 1000f} kHz"
+        setStatus("Restarting capture at $rateLabel…")
         refreshNotification()
-        handler.postDelayed({
-            val proj = projection ?: return@postDelayed
-            val captureEngine = AudioCaptureEngine(this, hub.bus)
-            captureEngine.setListener(this)
-            engine = captureEngine
-            capturing = captureEngine.start(proj, hub.prefs.captureRate)
-            if (!capturing) {
-                setStatus("Playback capture unavailable — check the microphone permission")
-            }
-            overlays.syncVisibility()
-            refreshNotification()
-        }, 300L)
+        handler.postDelayed(restartCaptureRunnable, 300L)
     }
 
     // -------------------------------------------------------------- public API for the activity
